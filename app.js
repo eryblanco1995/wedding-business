@@ -1,0 +1,686 @@
+'use strict';
+{
+/* ================= utilidades ================= */
+const API = ((window.WB_CONFIG || {}).apiUrl || '').trim();
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
+const money = n => fmt.format(Math.round(+n || 0));
+const TZ = 'America/Bogota';
+const dkF = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const today = () => dkF.format(new Date());
+const keyDate = k => new Date(k + 'T12:00:00-05:00');
+const addDays = (k, n) => dkF.format(new Date(keyDate(k).getTime() + n * 864e5));
+const daysBetween = (a, b) => Math.round((keyDate(b) - keyDate(a)) / 864e5);
+const longDay = k => new Intl.DateTimeFormat('es-CO', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' }).format(keyDate(k));
+const shortDay = k => new Intl.DateTimeFormat('es-CO', { timeZone: TZ, day: 'numeric', month: 'short' }).format(keyDate(k));
+const num = v => Math.max(0, parseInt(String(v ?? '').replace(/\D/g, ''), 10) || 0);
+const normal = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
+const digits = s => String(s || '').replace(/\D/g, '').slice(-10);
+const newId = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem('wb_' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('wb_' + k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem('wb_' + k); } catch {} }
+};
+const PAYS = ['Efectivo', 'Nequi', 'Daviplata', 'Transferencia'];
+const TIPOS = {
+  compra:   { t: 'Compra para el negocio', s: -1, h: 'Insumos y materiales: harina, pollo, empaques, gas…' },
+  personal: { t: 'Gasto personal', s: -1, h: 'Cuando toman parte de la utilidad para comprarse algo.' },
+  boda:     { t: 'Pago de la boda', s: -1, h: 'Salón, vestido, anillos, fotógrafo… lo que ya pagaron de la boda.' },
+  aporte:   { t: 'Aporte', s: 1, h: 'Dinero que meten aparte al ahorro (por ejemplo, un ahorro que ya tenían).' }
+};
+const PERIODS = [['hoy', 'Hoy'], ['7d', '7 días'], ['mes', 'Este mes'], ['mesp', 'Mes pasado'], ['todo', 'Todo']];
+
+/* ================= estado ================= */
+let D = LS.get('data', null), Q = LS.get('queue', []), pin = LS.get('pin', ''), me = LS.get('me', null);
+let X = {};
+let cart = {}, seller = LS.get('seller', ''), client = null, modo = 'todo', metodo = LS.get('metodo', 'Efectivo');
+let P = { pv: 'mes', pm: 'mes' }, fSeller = '', fEstado = 'todas', fQ = '', openSale = null, payForm = null, masTab = 'clientes', openCli = null;
+let movTipo = 'compra', movQuien = '', toastT = null, undoFn = null, syncing = false, lastOk = 0;
+
+/* ================= servidor ================= */
+async function call(accion, datos) {
+  const r = await fetch(API, { method: 'POST', body: JSON.stringify({ pin, accion, datos }), redirect: 'follow' });
+  if (!r.ok) throw new Error('red');
+  const j = await r.json();
+  if (j.error) { const e = new Error(j.error); e.server = true; e.code = j.code; throw e; }
+  return j;
+}
+
+function setNet(state, txt) {
+  const n = $('#net');
+  n.className = state;
+  const pend = Q.length ? ` · ${plural(Q.length, 'cambio', 'cambios')} por enviar` : '';
+  $('#netT').textContent = txt || (state === 'off' ? 'Sin conexión' + pend : state === 'sync' ? 'Sincronizando…' : `Hola, ${me ? me.nombre : ''} · Al día` + pend);
+}
+
+async function sync() {
+  if (syncing || !pin) return;
+  syncing = true;
+  setNet('sync');
+  try {
+    for (;;) {
+      const batch = Q.slice(0, 25);
+      const j = await call(batch.length ? 'lote' : 'datos', { ops: batch });
+      Q = Q.slice(batch.length); LS.set('queue', Q);
+      (j.resultados || []).forEach(r => { if (r && r.error) toast('No se guardó: ' + r.error); });
+      D = j.datos; me = j.yo; LS.set('data', D); LS.set('me', me);
+      Q.forEach(applyLocal);
+      lastOk = Date.now();
+      if (!Q.length) break;
+    }
+    setNet('ok');
+  } catch (e) {
+    if (e.code === 'pin') { syncing = false; logout('Tu PIN ya no es válido. Vuelve a entrar.'); return; }
+    if (e.server) { toast(e.message); setNet('ok'); } else setNet('off');
+  }
+  syncing = false;
+  render();
+}
+
+/** Encola un cambio: se ve al instante y se envía en cuanto haya internet. */
+function queue(op, datos) {
+  const o = { op, datos };
+  Q.push(o); LS.set('queue', Q);
+  applyLocal(o);
+  render();
+  sync();
+}
+
+function applyLocal({ op, datos: d }) {
+  if (!D) return;
+  const up = (arr, obj) => { const i = arr.findIndex(x => x.id === obj.id); if (i >= 0) arr[i] = { ...arr[i], ...obj }; else arr.push(obj); };
+  if (op === 'venta') {
+    if (D.ventas.some(v => v.id === d.id)) return;
+    let cid = d.clienteId || '';
+    if (d.nuevoCliente) { cid = d.nuevoCliente.id; up(D.clientes, { id: cid, nombre: d.nuevoCliente.nombre, telefono: d.nuevoCliente.telefono || '', nota: '' }); }
+    const total = d.items.reduce((a, i) => a + i.precio * i.cant, 0);
+    D.ventas.push({ id: d.id, fecha: d.fecha, clienteId: cid, vendedorId: d.vendedorId, total, items: d.items, nota: d.nota || '',
+                    detalle: d.items.map(i => `${i.cant}× ${i.nombre}`).join(', '), pend: true });
+    if (d.pago && d.pago.monto > 0) D.pagos.push({ id: d.pago.id, ventaId: d.id, fecha: d.pago.fecha, monto: Math.min(d.pago.monto, total), metodo: d.pago.metodo, pend: true });
+  } else if (op === 'pago') {
+    if (!D.pagos.some(p => p.id === d.id)) D.pagos.push({ ...d, pend: true });
+  } else if (op === 'borrarPago') D.pagos = D.pagos.filter(p => p.id !== d.id);
+  else if (op === 'borrarVenta') { D.ventas = D.ventas.filter(v => v.id !== d.id); D.pagos = D.pagos.filter(p => p.ventaId !== d.id); }
+  else if (op === 'cliente') up(D.clientes, { id: d.id, nombre: d.nombre, telefono: d.telefono || '', nota: d.nota || '' });
+  else if (op === 'borrarCliente') D.clientes = D.clientes.filter(c => c.id !== d.id);
+  else if (op === 'producto') up(D.productos, { id: d.id, nombre: d.nombre, precio: d.precio, costo: d.costo, activo: d.activo !== false, ...(D.productos.some(p => p.id === d.id) ? {} : { orden: D.productos.length }) });
+  else if (op === 'moverProducto') {
+    const L = sortedProducts(), i = L.findIndex(p => p.id === d.id), j = i + (d.dir < 0 ? -1 : 1);
+    if (i >= 0 && j >= 0 && j < L.length) { [L[i], L[j]] = [L[j], L[i]]; L.forEach((p, k) => p.orden = k); }
+  } else if (op === 'borrarProducto') D.productos = D.productos.filter(p => p.id !== d.id);
+  else if (op === 'persona') {
+    const o = { id: d.id, nombre: d.nombre };
+    if ('admin' in d) o.admin = d.admin; if ('activo' in d) o.activo = d.activo;
+    if (!D.personas.some(p => p.id === d.id)) Object.assign(o, { admin: !!d.admin, activo: true });
+    up(D.personas, o);
+  } else if (op === 'movimiento') { if (!D.movimientos.some(m => m.id === d.id)) D.movimientos.push({ ...d, pend: true }); }
+  else if (op === 'borrarMovimiento') D.movimientos = D.movimientos.filter(m => m.id !== d.id);
+  else if (op === 'config') D.config = { ...D.config, ...d };
+}
+
+/* ================= derivados ================= */
+function derive() {
+  X = { cli: {}, per: {}, pagosDe: {}, pagado: {}, saldo: {}, venta: {} };
+  D.clientes.forEach(c => X.cli[c.id] = c);
+  D.personas.forEach(p => X.per[p.id] = p);
+  D.pagos.forEach(p => (X.pagosDe[p.ventaId] ||= []).push(p));
+  D.ventas.forEach(v => {
+    X.venta[v.id] = v;
+    const s = (X.pagosDe[v.id] || []).reduce((a, p) => a + p.monto, 0);
+    X.pagado[v.id] = s; X.saldo[v.id] = Math.max(0, v.total - s);
+  });
+  const cobrado = D.pagos.reduce((a, p) => a + p.monto, 0);
+  const mv = t => D.movimientos.filter(m => m.tipo === t).reduce((a, m) => a + m.monto, 0);
+  X.bal = { cobrado, compra: mv('compra'), personal: mv('personal'), boda: mv('boda'), aporte: mv('aporte') };
+  X.bal.disponible = cobrado + X.bal.aporte - X.bal.compra - X.bal.personal - X.bal.boda;
+  X.bal.utilidad = cobrado - X.bal.compra;
+  X.bal.deben = D.ventas.reduce((a, v) => a + X.saldo[v.id], 0);
+}
+const cliName = id => (X.cli[id] && X.cli[id].nombre) || (id ? 'Cliente' : 'Sin cliente');
+const perName = id => (X.per[id] && X.per[id].nombre) || '—';
+const sortedProducts = () => [...D.productos].sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.nombre.localeCompare(b.nombre));
+const activePeople = () => D.personas.filter(p => p.activo !== false);
+function range(k) {
+  const t = today();
+  if (k === 'hoy') return [t, t];
+  if (k === '7d') return [addDays(t, -6), t];
+  if (k === 'mes') return [t.slice(0, 8) + '01', t];
+  if (k === 'mesp') { const f = addDays(t.slice(0, 8) + '01', -1); return [f.slice(0, 8) + '01', f]; }
+  return ['0000-00-00', '9999-12-31'];
+}
+const inR = (f, k) => { const [a, b] = range(k); return f >= a && f <= b; };
+const findDup = (nombre, tel, except) => {
+  const n = normal(nombre), t = digits(tel);
+  return D.clientes.find(c => c.id !== except && (normal(c.nombre) === n || (t.length >= 7 && digits(c.telefono) === t)));
+};
+
+/* ================= render ================= */
+function render() {
+  if (!D || !me) return;
+  derive();
+  $('#hsave').hidden = false;
+  $('#hAhorro').textContent = money(X.bal.disponible);
+  const nDue = new Set(D.ventas.filter(v => X.saldo[v.id] > 0).map(v => v.clienteId)).size;
+  $('#dueN').hidden = !nDue; $('#dueN').textContent = nDue;
+  if (!syncing) setNet($('#net').className === 'off' ? 'off' : 'ok');
+  renderPeriods(); renderVender(); renderCobrar(); renderVentas(); renderDinero(); renderMas();
+}
+function renderPeriods() {
+  for (const c of $$('.periods')) c.innerHTML = PERIODS.map(([k, l]) => `<button class="chip${P[c.dataset.k] === k ? ' on' : ''}" data-per="${k}">${l}</button>`).join('');
+}
+
+/* ---------- Vender ---------- */
+function renderVender() {
+  const ppl = activePeople();
+  if (!ppl.some(p => p.id === seller)) seller = (ppl.find(p => p.id === me.id) || ppl[0] || {}).id || '';
+  $('#vSellers').innerHTML = ppl.map(p => `<button class="chip${p.id === seller ? ' on' : ''}" data-seller="${esc(p.id)}">${esc(p.nombre)}</button>`).join('');
+  // cliente
+  if (client) {
+    const c = client.nuevo || X.cli[client.id] || {};
+    const debe = client.id ? D.ventas.filter(v => v.clienteId === client.id).reduce((a, v) => a + X.saldo[v.id], 0) : 0;
+    $('#cliSel').innerHTML = `<div class="picked"><div><b>${esc(c.nombre)}</b><small class="muted">${esc(c.telefono || '')}${client.nuevo ? ' · cliente nuevo' : ''}${debe ? ' · ya debe ' + money(debe) : ''}</small></div><button class="link" data-act="cliClear">Cambiar</button></div>`;
+  } else $('#cliSel').innerHTML = '';
+  $('#cliPick').hidden = !!client;
+  if (!client) renderCres();
+  // productos
+  const act = sortedProducts().filter(p => p.activo !== false);
+  const sinPrecio = act.filter(p => !p.precio);
+  $('#vNote').innerHTML = !act.length ? '<div class="card">Aún no hay productos. <a class="link" href="#mas" data-goto="productos">Agrégalos en Más › Productos</a></div>'
+    : sinPrecio.length ? `<div class="card warn">Falta el precio de: ${sinPrecio.map(p => esc(p.nombre)).join(', ')}. <a class="link" href="#mas" data-goto="productos">Ponles precio</a></div>` : '';
+  for (const id in cart) if (!act.some(p => p.id === id)) delete cart[id];
+  $('#tiles').innerHTML = act.map(p => {
+    const q = cart[p.id] ? cart[p.id].cant : 0;
+    return `<div class="tile${q ? ' has' : ''}" data-pid="${esc(p.id)}"><span class="nm">${esc(p.nombre)}</span><span class="pr">${money(p.precio)}</span>
+      <div class="qty"><button class="minus" aria-label="Quitar uno" ${q ? '' : 'disabled'}>−</button><span>${q}</span><button class="plus" aria-label="Agregar uno">+</button></div></div>`;
+  }).join('');
+  $('#lines').innerHTML = act.filter(p => cart[p.id]).map(p => {
+    const c = cart[p.id];
+    return `<div class="line" data-pid="${esc(p.id)}"><div class="ln">${c.cant}× ${esc(p.nombre)}<small>${c.precio !== p.precio ? 'Precio normal ' + money(p.precio) : ''}</small></div>
+      <input inputmode="numeric" aria-label="Precio por unidad de ${esc(p.nombre)}" value="${c.precio}" data-price="${esc(p.id)}"><span class="st">${money(c.precio * c.cant)}</span></div>`;
+  }).join('');
+  for (const b of $$('#modes button')) b.classList.toggle('on', b.dataset.m === modo);
+  $('#abonoRow').hidden = modo !== 'abono';
+  $('#metodoRow').hidden = modo === 'debe';
+  $('#metodos').innerHTML = PAYS.map(m => `<button class="chip${m === metodo ? ' on' : ''}" data-metodo="${m}">${m}</button>`).join('');
+  if (!$('#vFecha').value) $('#vFecha').value = today();
+  $('#vFecha').max = today();
+  updateTotal();
+}
+function cartTotal() { let t = 0, u = 0; for (const id in cart) { t += cart[id].precio * cart[id].cant; u += cart[id].cant; } return { t, u }; }
+function updateTotal() {
+  const { t, u } = cartTotal();
+  $('#tTotal').textContent = money(t);
+  $('#tUnits').textContent = u ? plural(u, 'unidad', 'unidades') : 'Toca un producto para agregarlo';
+  let w = '';
+  const ab = num($('#abono').value);
+  if (!seller) w = 'Agrega una persona en Más › Personas.';
+  else if (u && modo !== 'todo' && !client) w = 'Para dejar saldo pendiente, elige o crea el cliente.';
+  else if (u && modo === 'abono' && (!ab || ab >= t)) w = ab >= t && t ? 'El abono es igual o mayor al total: usa "Pagó todo".' : 'Escribe cuánto abonó.';
+  $('#vWarn').textContent = w;
+  $('#vSave').disabled = !u || !!w;
+  $('#vSave').textContent = u ? `Registrar venta · ${money(t)}` : 'Registrar venta';
+}
+function renderCres() {
+  const raw = $('#cq').value, q = normal(raw), qd = raw.replace(/\D/g, '');
+  let list;
+  if (!q) {
+    const last = {};
+    [...D.ventas].sort((a, b) => (b.creado || b.fecha).localeCompare(a.creado || a.fecha)).forEach(v => { if (v.clienteId && !last[v.clienteId]) last[v.clienteId] = 1; });
+    list = Object.keys(last).slice(0, 5).map(id => X.cli[id]).filter(Boolean);
+  } else list = D.clientes.filter(c => normal(c.nombre).includes(q) || (qd.length >= 3 && digits(c.telefono).includes(qd))).slice(0, 7);
+  const exact = q && D.clientes.some(c => normal(c.nombre) === q);
+  $('#cres').innerHTML = (!q && list.length ? '<div class="muted sm" style="margin-top:8px">Recientes</div>' : '') +
+    list.map(c => {
+      const debe = D.ventas.filter(v => v.clienteId === c.id).reduce((a, v) => a + X.saldo[v.id], 0);
+      return `<button data-act="cliPick" data-id="${esc(c.id)}"><span>${esc(c.nombre)}<br><small>${esc(c.telefono)}</small></span><small>${debe ? 'Debe ' + money(debe) : ''}</small></button>`;
+    }).join('') +
+    (q && !exact ? `<button class="new" data-act="cliNew">+ Crear cliente nuevo: “${esc(raw.trim())}”</button>` : '');
+  $('#noCli').hidden = !!q;
+}
+function checkNewCli() {
+  const d = findDup($('#ncN').value, $('#ncT').value);
+  $('#ncW').innerHTML = d ? `Ya existe <b>${esc(d.nombre)}</b>${d.telefono ? ' (' + esc(d.telefono) + ')' : ''}. <button class="link" data-act="cliPick" data-id="${esc(d.id)}">Usar ese cliente</button>` : '';
+  return d;
+}
+function saveSale() {
+  const { t, u } = cartTotal();
+  if (!u) return;
+  const fecha = $('#vFecha').value || today();
+  const items = sortedProducts().filter(p => cart[p.id]).map(p => ({ pid: p.id, nombre: p.nombre, precio: cart[p.id].precio, cant: cart[p.id].cant }));
+  const d = { id: newId('v'), fecha, vendedorId: seller, items, nota: $('#vNota').value.trim() };
+  if (client && client.nuevo) d.nuevoCliente = client.nuevo; else if (client) d.clienteId = client.id;
+  const monto = modo === 'todo' ? t : modo === 'abono' ? num($('#abono').value) : 0;
+  if (monto > 0) d.pago = { id: newId('g'), monto, fecha, metodo };
+  LS.set('seller', seller); LS.set('metodo', metodo);
+  cart = {}; client = null; modo = 'todo';
+  $('#vNota').value = ''; $('#abono').value = ''; $('#cq').value = ''; $('#vFecha').value = today(); $('#newCli').hidden = true;
+  queue('venta', d);
+  toast(`Venta registrada · ${money(t)}`, () => queue('borrarVenta', { id: d.id }));
+  scrollTo({ top: 0 });
+}
+
+/* ---------- Cobrar ---------- */
+function payFormHtml(max) {
+  return `<form class="payf" data-form="pay"><div class="row2"><label>Monto que pagó<input name="monto" inputmode="numeric" value="${max}"></label><label>Fecha del pago<input type="date" name="fecha" value="${today()}" max="${today()}"></label></div>
+    <div class="chips">${PAYS.map(m => `<button type="button" class="chip${m === metodo ? ' on' : ''}" data-pm="${m}">${m}</button>`).join('')}</div>
+    <div class="acts" style="margin:0"><button class="btn dark" type="submit">Guardar pago</button><button class="btn" type="button" data-act="payClose">Cancelar</button></div></form>`;
+}
+function pendingByClient() {
+  const g = {};
+  D.ventas.filter(v => X.saldo[v.id] > 0).forEach(v => (g[v.clienteId] ||= []).push(v));
+  return Object.entries(g).map(([cid, vs]) => ({ cid, vs: vs.sort((a, b) => a.fecha.localeCompare(b.fecha)), debe: vs.reduce((a, v) => a + X.saldo[v.id], 0) }))
+    .sort((a, b) => a.vs[0].fecha.localeCompare(b.vs[0].fecha));
+}
+function waLink(c, debe) {
+  const d = digits(c && c.telefono);
+  if (d.length !== 10) return '';
+  const msg = `Hola ${c.nombre.split(' ')[0]}, te escribo para recordarte el saldo pendiente de ${money(debe)}. ¡Muchas gracias!`;
+  return `<a class="link" href="https://wa.me/57${d}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp</a>`;
+}
+function renderCobrar() {
+  const G = pendingByClient(), tot = G.reduce((a, g) => a + g.debe, 0);
+  $('#dueSum').innerHTML = G.length ? `<div class="kpis" style="margin-top:0"><div class="kpi main"><span>Les deben en total</span><b>${money(tot)}</b></div><div class="kpi"><span>Clientes con saldo</span><b>${G.length}</b></div></div>` : '';
+  $('#dueList').innerHTML = G.length ? G.map(g => {
+    const c = X.cli[g.cid], dias = daysBetween(g.vs[0].fecha, today());
+    return `<div class="debtor"><div class="dh"><div><b>${esc(cliName(g.cid))}</b><div class="muted sm">${c && c.telefono ? esc(c.telefono) + ' · ' : ''}${dias ? 'debe desde hace ' + plural(dias, 'día', 'días') : 'desde hoy'}</div></div><div class="amt">${money(g.debe)}</div></div>
+      ${g.vs.map(v => `<div class="dv"><div><b>${esc(shortDay(v.fecha))}</b> · ${esc(v.detalle)}<div class="muted sm">Total ${money(v.total)}${X.pagado[v.id] ? ' · abonó ' + money(X.pagado[v.id]) : ''} · vendió ${esc(perName(v.vendedorId))}</div></div>
+        <div style="text-align:end"><b>${money(X.saldo[v.id])}</b><br><button class="link" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Cobrar</button></div></div>
+        ${payForm && payForm.scope === 'v' && payForm.id === v.id ? payFormHtml(X.saldo[v.id]) : ''}`).join('')}
+      <div class="acts">${g.vs.length > 1 ? `<button class="btn dark sm" data-act="payOpen" data-scope="c" data-id="${esc(g.cid)}">Registrar pago general</button>` : ''}${waLink(c, g.debe)}</div>
+      ${payForm && payForm.scope === 'c' && payForm.id === g.cid ? '<p class="muted sm">El pago se aplica primero a las deudas más antiguas.</p>' + payFormHtml(g.debe) : ''}</div>`;
+  }).join('') : '<div class="empty">Nadie les debe nada. ¡Todo cobrado!</div>';
+}
+function savePay(f) {
+  let monto = num(f.elements.monto.value);
+  const fecha = f.elements.fecha.value || today();
+  if (!monto) { toast('Escribe el monto'); return; }
+  const vs = payForm.scope === 'v' ? [X.venta[payForm.id]] : (pendingByClient().find(g => g.cid === payForm.id) || { vs: [] }).vs;
+  const ops = [];
+  for (const v of vs) {
+    if (!v || monto <= 0) break;
+    const m = Math.min(monto, X.saldo[v.id]);
+    if (m > 0) { ops.push({ id: newId('g'), ventaId: v.id, monto: m, fecha, metodo }); monto -= m; }
+  }
+  if (!ops.length) return;
+  payForm = null;
+  ops.forEach(o => { Q.push({ op: 'pago', datos: o }); applyLocal({ op: 'pago', datos: o }); });
+  LS.set('queue', Q); LS.set('metodo', metodo);
+  render(); sync();
+  const tot = ops.reduce((a, o) => a + o.monto, 0);
+  toast(`Pago registrado · ${money(tot)}` + (monto > 0 ? ` (sobraron ${money(monto)})` : ''));
+}
+
+/* ---------- Ventas ---------- */
+function renderVentas() {
+  const sel = $('#fSeller');
+  const opts = '<option value="">Todos los vendedores</option>' + D.personas.map(p => `<option value="${esc(p.id)}">${esc(p.nombre)}</option>`).join('');
+  if (sel.dataset.o !== opts) { sel.innerHTML = opts; sel.dataset.o = opts; }
+  sel.value = fSeller;
+  for (const b of $$('#fEstado button')) b.classList.toggle('on', b.dataset.e === fEstado);
+  const bySel = v => !fSeller || v.vendedorId === fSeller;
+  const S = D.ventas.filter(v => inR(v.fecha, P.pv) && bySel(v));
+  const pays = D.pagos.filter(p => inR(p.fecha, P.pv) && X.venta[p.ventaId] && bySel(X.venta[p.ventaId]));
+  let tot = 0, u = 0, cost = 0, hasCost = false;
+  const bp = {}, bs = {}, bc = {}, bm = {};
+  for (const v of S) {
+    tot += v.total;
+    (bs[v.vendedorId] ||= { n: perName(v.vendedorId), a: 0 }).a += v.total;
+    if (v.clienteId) (bc[v.clienteId] ||= { n: cliName(v.clienteId), a: 0, k: 0 }), bc[v.clienteId].a += v.total, bc[v.clienteId].k++;
+    for (const i of v.items || []) {
+      u += i.cant;
+      const o = (bp[i.pid || i.nombre] ||= { n: i.nombre, q: 0, a: 0 }); o.q += i.cant; o.a += i.cant * i.precio;
+      if (i.costo) { hasCost = true; cost += i.costo * i.cant; }
+    }
+  }
+  pays.forEach(p => bm[p.metodo || 'Otro'] = (bm[p.metodo || 'Otro'] || 0) + p.monto);
+  const cobr = pays.reduce((a, p) => a + p.monto, 0);
+  const deben = D.ventas.filter(bySel).reduce((a, v) => a + X.saldo[v.id], 0);
+  $('#vKpis').innerHTML = `<div class="kpi main"><span>Vendido</span><b>${money(tot)}</b></div>
+    <div class="kpi"><span>Cobrado</span><b>${money(cobr)}</b></div>
+    <div class="kpi"><span>Les deben (total)</span><b>${money(deben)}</b></div>
+    <div class="kpi"><span>Unidades</span><b>${u}</b></div>
+    ${hasCost ? `<div class="kpi"><span>Ganancia estimada</span><b>${money(tot - cost)}</b></div>` : ''}`;
+  const meters = (o, total, extra) => {
+    const L = Object.values(o).sort((a, b) => b.a - a.a), mx = Math.max(1, ...L.map(x => x.a));
+    return L.length ? L.map(x => `<div class="hr"><span class="n">${esc(x.n)}</span><span class="v">${money(x.a)}</span><div class="meter"><i style="width:${x.a / mx * 100}%"></i></div>${extra ? `<small>${extra(x, total)}</small>` : ''}</div>`).join('') : '<p class="muted sm">Sin datos en este periodo.</p>';
+  };
+  $('#byProd').innerHTML = meters(bp, tot, (x, t) => `${plural(x.q, 'unidad', 'unidades')} · ${t ? Math.round(x.a / t * 100) : 0}%`);
+  $('#bySeller').innerHTML = meters(bs, tot, (x, t) => `${t ? Math.round(x.a / t * 100) : 0}% de lo vendido`);
+  $('#byCli').innerHTML = meters(Object.fromEntries(Object.entries(bc).sort((a, b) => b[1].a - a[1].a).slice(0, 6)), tot, x => plural(x.k, 'compra', 'compras'));
+  $('#byPay').innerHTML = meters(Object.fromEntries(Object.entries(bm).map(([k, a]) => [k, { n: k, a }])), cobr);
+  // gráfico
+  const [a, b0] = range(P.pv), b = P.pv === 'todo' ? today() : b0;
+  let n = P.pv === 'todo' ? 30 : daysBetween(a, b) + 1; n = Math.max(7, Math.min(31, n));
+  const days = [...Array(n)].map((_, i) => addDays(b, i - n + 1)), byDay = {};
+  D.ventas.filter(bySel).forEach(v => byDay[v.fecha] = (byDay[v.fecha] || 0) + v.total);
+  const dm = Math.max(1, ...days.map(d => byDay[d] || 0)), t = today(), step = n > 14 ? Math.ceil(n / 8) : 1;
+  $('#chartT').textContent = `Ventas por día · últimos ${n} días`;
+  $('#bars').innerHTML = days.map(d => `<div class="${d === t ? 't' : ''}" data-d="${d}"><i style="height:${(byDay[d] || 0) / dm * 100}%"></i></div>`).join('');
+  $('#blab').innerHTML = days.map((d, i) => `<span>${(n - 1 - i) % step === 0 ? +d.slice(8) : ''}</span>`).join('');
+  // historial
+  const q = normal(fQ);
+  const L = S.filter(v => (fEstado === 'todas' || (fEstado === 'pend' ? X.saldo[v.id] > 0 : X.saldo[v.id] === 0)) &&
+    (!q || normal(cliName(v.clienteId) + ' ' + v.detalle + ' ' + v.nota).includes(q)));
+  const g = {};
+  L.forEach(v => (g[v.fecha] ||= []).push(v));
+  $('#vList').innerHTML = L.length ? Object.keys(g).sort().reverse().map(d => `<div class="day"><span>${esc(longDay(d))}</span><span>${money(g[d].reduce((a, v) => a + v.total, 0))}</span></div>` +
+    g[d].sort((x, y) => (y.creado || '').localeCompare(x.creado || '')).map(saleRow).join('')).join('') : '<div class="empty">No hay ventas con estos filtros.</div>';
+}
+function saleRow(v) {
+  const saldo = X.saldo[v.id], ps = (X.pagosDe[v.id] || []).sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const lastPay = ps.length ? ps[ps.length - 1].fecha : '';
+  const badge = v.pend ? '<span class="badge pend">Por enviar</span>' : saldo === 0 ? `<span class="badge ok">Pagada${lastPay && lastPay !== v.fecha ? ' el ' + esc(shortDay(lastPay)) : ''}</span>` : `<span class="badge due">Debe ${money(saldo)}</span>`;
+  const open = openSale === v.id;
+  return `<button class="rowb" data-act="saleOpen" data-id="${esc(v.id)}" aria-expanded="${open}"><span class="t1">${esc(cliName(v.clienteId))}</span><span class="am">${money(v.total)}</span>
+    <span class="t2">${esc(v.detalle)} · ${esc(perName(v.vendedorId))}</span><span style="text-align:end">${badge}</span></button>` +
+    (open ? `<div class="detail">${v.nota ? `<div class="sm"><b>Nota:</b> ${esc(v.nota)}</div>` : ''}
+      <div class="lab" style="margin:0">Pagos</div>
+      ${ps.length ? ps.map(p => `<div class="pl"><span>${esc(shortDay(p.fecha))} · ${esc(p.metodo || '')}${p.pend ? ' · por enviar' : ''}</span><span><b>${money(p.monto)}</b> <button class="link" data-act="delPay" data-id="${esc(p.id)}">Quitar</button></span></div>`).join('') : '<div class="muted sm">Aún no ha pagado nada.</div>'}
+      ${payForm && payForm.scope === 'v' && payForm.id === v.id ? payFormHtml(saldo) : ''}
+      <div class="acts" style="margin:0">${saldo > 0 ? `<button class="btn dark sm" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Registrar pago</button>` : ''}<button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Borrar venta</button></div></div>` : '');
+}
+
+/* ---------- Dinero ---------- */
+function renderDinero() {
+  const b = X.bal, meta = +D.config.meta || 0, fb = D.config.fechaBoda;
+  const llevamos = b.disponible + b.boda, pct = meta ? Math.max(0, Math.min(1, llevamos / meta)) : 0;
+  const C = 2 * Math.PI * 50, dias = fb ? daysBetween(today(), fb) : null;
+  $('#jar').innerHTML = `<svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="50" fill="none" stroke="rgba(255,255,255,.15)" stroke-width="12"/>
+      <circle cx="60" cy="60" r="50" fill="none" stroke="#e2b04a" stroke-width="12" stroke-linecap="round" stroke-dasharray="${C * pct} ${C}" opacity="${pct > 0.005 ? 1 : 0}" transform="rotate(-90 60 60)"/>
+      <circle cx="51" cy="64" r="13" fill="none" stroke="#e2b04a" stroke-width="4"/><circle cx="69" cy="64" r="13" fill="none" stroke="#f6dca0" stroke-width="4"/><path d="M56 44l4-4 4 4-4 3z" fill="#fff"/></svg>
+    <div><small>Ahorro disponible para la boda</small><b>${money(b.disponible)}</b>
+    <p>${meta ? `Meta ${money(meta)} · llevan ${money(llevamos)} (${Math.round(pct * 100)}%)` : 'Pon una meta de ahorro en Más › Ajustes.'}${b.boda ? `<br>Ya pagado de la boda: ${money(b.boda)}` : ''}${dias != null ? `<br>${dias > 0 ? `Faltan ${plural(dias, 'día', 'días')} para la boda` : dias === 0 ? '¡Hoy es la boda!' : 'La boda ya pasó'}` : ''}</p></div>`;
+  const row = (n, v, cls, sm) => `<div class="hr"><span class="n">${n}${sm ? `<br><small class="muted">${sm}</small>` : ''}</span><span class="v ${cls || ''}">${v}</span></div>`;
+  $('#eq').innerHTML = row('Cobrado de ventas', '+ ' + money(b.cobrado), 'pos') + row('Aportes', '+ ' + money(b.aporte), 'pos') +
+    row('Compras para el negocio', '− ' + money(b.compra), 'neg') + row('Gastos personales', '− ' + money(b.personal), 'neg') +
+    row('Pagos de la boda', '− ' + money(b.boda), 'neg') + `<div class="hr tot"><span>Disponible</span><span class="v">${money(b.disponible)}</span></div>` +
+    row('Utilidad del negocio', money(b.utilidad), '', 'Cobrado menos compras del negocio') + row('Les deben', money(b.deben), '', 'Todavía no ha entrado');
+  for (const x of $$('#movTipo button')) x.classList.toggle('on', x.dataset.t === movTipo);
+  $('#movHelp').textContent = TIPOS[movTipo].h;
+  const ppl = activePeople();
+  if (!ppl.some(p => p.id === movQuien)) movQuien = me.id;
+  $('#mQuien').innerHTML = ppl.map(p => `<button type="button" class="chip${p.id === movQuien ? ' on' : ''}" data-quien="${esc(p.id)}">${esc(p.nombre)}</button>`).join('');
+  if (!$('#mFecha').value) $('#mFecha').value = today();
+  $('#mFecha').max = today();
+  const M = D.movimientos.filter(m => inR(m.fecha, P.pm)).sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const cob = D.pagos.filter(p => inR(p.fecha, P.pm)).reduce((a, p) => a + p.monto, 0);
+  const ent = cob + M.filter(m => m.tipo === 'aporte').reduce((a, m) => a + m.monto, 0), sal = M.filter(m => m.tipo !== 'aporte').reduce((a, m) => a + m.monto, 0);
+  $('#mSum').textContent = `En este periodo entraron ${money(ent)} (${money(cob)} cobrado de ventas) y salieron ${money(sal)}.`;
+  $('#mList').innerHTML = M.length ? M.map(m => `<div class="dv"><div><span class="tag">${esc(TIPOS[m.tipo] ? TIPOS[m.tipo].t : m.tipo)}</span> <b>${esc(m.descripcion)}</b>
+      <div class="muted sm">${esc(shortDay(m.fecha))} · ${esc(perName(m.personaId))}${m.pend ? ' · por enviar' : ''}</div></div>
+      <div style="text-align:end"><b class="${TIPOS[m.tipo] && TIPOS[m.tipo].s > 0 ? 'pos' : 'neg'}">${TIPOS[m.tipo] && TIPOS[m.tipo].s > 0 ? '+' : '−'} ${money(m.monto)}</b><br><button class="link" data-act="delMov" data-id="${esc(m.id)}">Borrar</button></div></div>`).join('')
+    : '<div class="empty" style="margin-top:8px">No hay movimientos en este periodo.</div>';
+}
+
+/* ---------- Más ---------- */
+function renderMas() {
+  for (const b of $$('#masTabs button')) b.classList.toggle('on', b.dataset.t === masTab);
+  for (const k of ['clientes', 'productos', 'personas', 'ajustes']) $('#m' + k[0].toUpperCase() + k.slice(1)).hidden = masTab !== k;
+  if (masTab === 'clientes') renderClientes();
+  if (masTab === 'productos') renderProductos();
+  if (masTab === 'personas') renderPersonas();
+  if (masTab === 'ajustes') renderAjustes();
+}
+function renderClientes() {
+  const q = normal($('#clq').value), qd = $('#clq').value.replace(/\D/g, '');
+  const stats = {};
+  D.ventas.forEach(v => { const s = (stats[v.clienteId] ||= { a: 0, d: 0, k: 0 }); s.a += v.total; s.d += X.saldo[v.id]; s.k++; });
+  const L = D.clientes.filter(c => !q || normal(c.nombre).includes(q) || (qd.length >= 3 && digits(c.telefono).includes(qd))).sort((a, b) => a.nombre.localeCompare(b.nombre));
+  $('#cList').innerHTML = L.length ? L.map(c => {
+    const s = stats[c.id] || { a: 0, d: 0, k: 0 }, open = openCli === c.id;
+    const hist = open ? D.ventas.filter(v => v.clienteId === c.id).sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 8) : [];
+    return `<button class="rowb" data-act="cliOpen" data-id="${esc(c.id)}"><span class="t1">${esc(c.nombre)}</span><span class="am">${s.d ? `<span class="badge due">Debe ${money(s.d)}</span>` : ''}</span>
+      <span class="t2">${esc(c.telefono || 'Sin teléfono')} · ${plural(s.k, 'compra', 'compras')} · ${money(s.a)}</span><span></span></button>` +
+      (open ? `<form class="detail" data-form="cliEdit" data-id="${esc(c.id)}"><div class="row2"><label>Nombre<input name="nombre" value="${esc(c.nombre)}" maxlength="60"></label><label>Teléfono<input name="telefono" inputmode="tel" value="${esc(c.telefono)}" maxlength="30"></label></div>
+        <label>Nota<input name="nota" value="${esc(c.nota)}" maxlength="140"></label>
+        <div class="acts" style="margin:0"><button class="btn dark sm" type="submit">Guardar cambios</button>${s.k ? '' : `<button class="btn red sm" type="button" data-act="delCli" data-id="${esc(c.id)}">Eliminar</button>`}${waLink(c, s.d)}</div>
+        ${hist.length ? '<div class="lab" style="margin:6px 0 0">Últimas compras</div>' + hist.map(v => `<div class="pl sm"><span>${esc(shortDay(v.fecha))} · ${esc(v.detalle)}</span><b>${money(v.total)}${X.saldo[v.id] ? ' · debe ' + money(X.saldo[v.id]) : ''}</b></div>`).join('') : ''}</form>` : '');
+  }).join('') : `<div class="empty">${D.clientes.length ? 'Ningún cliente coincide.' : 'Aún no hay clientes. Se crean aquí o al registrar una venta.'}</div>`;
+}
+function renderProductos() {
+  const L = sortedProducts();
+  $('#pList').innerHTML = L.length ? L.map((p, i) => `<form class="card stack" data-form="prod" data-id="${esc(p.id)}" style="${p.activo === false ? 'opacity:.6' : ''}">
+    <label>Nombre<input name="nombre" value="${esc(p.nombre)}" maxlength="60"></label>
+    <div class="row2"><label>Precio<input name="precio" inputmode="numeric" value="${p.precio || ''}" placeholder="0"></label><label>Costo<input name="costo" inputmode="numeric" value="${p.costo || ''}" placeholder="opcional"></label></div>
+    <div class="acts" style="margin:0"><button class="btn dark sm" type="submit">Guardar</button>
+      <button class="btn sm" type="button" data-act="pUp" data-id="${esc(p.id)}" ${i ? '' : 'disabled'} aria-label="Subir">↑</button>
+      <button class="btn sm" type="button" data-act="pDown" data-id="${esc(p.id)}" ${i < L.length - 1 ? '' : 'disabled'} aria-label="Bajar">↓</button>
+      <button class="btn sm" type="button" data-act="pTog" data-id="${esc(p.id)}">${p.activo === false ? 'Mostrar en Vender' : 'Ocultar'}</button>
+      <button class="btn red sm" type="button" data-act="pDel" data-id="${esc(p.id)}">Eliminar</button></div></form>`).join('') : '<div class="empty">Aún no hay productos.</div>';
+}
+function renderPersonas() {
+  $('#uAdd').hidden = !me.admin;
+  $('#uList').innerHTML = D.personas.map(p => {
+    const mine = p.id === me.id, can = mine || me.admin;
+    return `<form class="card stack" data-form="per" data-id="${esc(p.id)}" style="${p.activo === false ? 'opacity:.6' : ''}">
+      <div class="dh"><b>${esc(p.nombre)}${mine ? ' (tú)' : ''}</b><span>${p.admin ? '<span class="tag">Administra</span>' : ''} ${p.activo === false ? '<span class="tag">Inactiva</span>' : ''}</span></div>
+      ${can ? `<div class="row2"><label>Nombre<input name="nombre" value="${esc(p.nombre)}" maxlength="40"></label><label>Nuevo PIN (opcional)<input name="pin" inputmode="numeric" maxlength="8" placeholder="Dejar igual"></label></div>
+      ${me.admin && !mine ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="admin" ${p.admin ? 'checked' : ''} style="width:22px;height:22px"> Puede administrar personas</label>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="activo" ${p.activo !== false ? 'checked' : ''} style="width:22px;height:22px"> Activa (puede entrar y vender)</label>` : ''}
+      <div><button class="btn dark sm" type="submit">Guardar</button></div>` : ''}</form>`;
+  }).join('');
+}
+function renderAjustes() {
+  const f = $('#cfgF');
+  if (!f.contains(document.activeElement)) { $('#cfM').value = D.config.meta || ''; $('#cfF').value = D.config.fechaBoda || ''; }
+  const l = $('#sheetLink');
+  if (/^https:\/\//.test(D.hoja || '')) { l.href = D.hoja; l.hidden = false; } else l.hidden = true;
+  $('#qInfo').textContent = Q.length ? `${plural(Q.length, 'cambio guardado', 'cambios guardados')} en este celular, esperando internet para enviarse.` : 'Todo está enviado a tu hoja.' + (lastOk ? ` Última sincronización: ${new Date(lastOk).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' })}.` : '');
+  $('#whoami').textContent = `Entraste como ${me.nombre}${me.admin ? ' (administra)' : ''}.`;
+}
+
+/* ================= eventos ================= */
+document.addEventListener('click', e => {
+  const t = e.target;
+  const per = t.closest('[data-per]');
+  if (per) { P[per.parentElement.dataset.k] = per.dataset.per; openSale = null; render(); return; }
+  const g = t.closest('[data-goto]'); if (g) { masTab = g.dataset.goto; }
+  const sb = t.closest('[data-seller]'); if (sb) { seller = sb.dataset.seller; renderVender(); return; }
+  const mb = t.closest('[data-metodo]'); if (mb) { metodo = mb.dataset.metodo; renderVender(); return; }
+  const pm = t.closest('[data-pm]'); if (pm) { metodo = pm.dataset.pm; for (const c of pm.parentElement.children) c.classList.toggle('on', c === pm); return; }
+  const md = t.closest('#modes [data-m]'); if (md) { modo = md.dataset.m; renderVender(); if (modo === 'abono') $('#abono').focus(); return; }
+  const qb = t.closest('[data-quien]'); if (qb) { movQuien = qb.dataset.quien; renderDinero(); return; }
+  const tb = t.closest('#movTipo [data-t]'); if (tb) { movTipo = tb.dataset.t; renderDinero(); return; }
+  const mt = t.closest('#masTabs [data-t]'); if (mt) { masTab = mt.dataset.t; renderMas(); return; }
+  const es = t.closest('#fEstado [data-e]'); if (es) { fEstado = es.dataset.e; renderVentas(); return; }
+  const bar = t.closest('#bars [data-d]');
+  if (bar) { const d = bar.dataset.d, S = D.ventas.filter(v => v.fecha === d && (!fSeller || v.vendedorId === fSeller)); $('#barCap').textContent = `${longDay(d)}: ${money(S.reduce((a, v) => a + v.total, 0))} · ${plural(S.length, 'venta', 'ventas')}`; return; }
+  const tile = t.closest('.tile');
+  if (tile) {
+    const p = D.productos.find(x => x.id === tile.dataset.pid); if (!p) return;
+    const c = cart[p.id] || { cant: 0, precio: p.precio };
+    if (t.closest('.minus')) c.cant = Math.max(0, c.cant - 1); else c.cant++;
+    if (c.cant) cart[p.id] = c; else delete cart[p.id];
+    renderVender(); return;
+  }
+  const a = t.closest('[data-act]'); if (!a) return;
+  const id = a.dataset.id, act = a.dataset.act;
+  const twoStep = (label) => { if (a.dataset.sure) return true; a.dataset.sure = 1; const o = a.textContent; a.textContent = label; setTimeout(() => { if (a.isConnected) { delete a.dataset.sure; a.textContent = o; } }, 3500); return false; };
+  if (act === 'cliPick') { client = { id }; $('#newCli').hidden = true; $('#cq').value = ''; renderVender(); }
+  else if (act === 'cliClear') { client = null; renderVender(); $('#cq').focus(); }
+  else if (act === 'cliNew') { $('#newCli').hidden = false; $('#ncN').value = $('#cq').value.trim(); $('#ncT').value = /^\d/.test($('#cq').value.trim()) ? $('#cq').value.trim() : ''; $('#cres').innerHTML = ''; checkNewCli(); $('#ncT').focus(); }
+  else if (act === 'cliNewNo') { $('#newCli').hidden = true; renderCres(); }
+  else if (act === 'cliNewOk') {
+    const nombre = $('#ncN').value.trim(); if (!nombre) { $('#ncW').textContent = 'Escribe el nombre.'; return; }
+    const d = checkNewCli(); if (d) return;
+    client = { nuevo: { id: newId('c'), nombre, telefono: $('#ncT').value.trim() } };
+    $('#newCli').hidden = true; $('#cq').value = ''; renderVender();
+  }
+  else if (act === 'payOpen') { payForm = { scope: a.dataset.scope, id }; render(); const f = $('form[data-form=pay] input[name=monto]'); if (f) f.focus(); }
+  else if (act === 'payClose') { payForm = null; render(); }
+  else if (act === 'saleOpen') { openSale = openSale === id ? null : id; payForm = null; renderVentas(); }
+  else if (act === 'delPay') { if (twoStep('¿Seguro?')) { queue('borrarPago', { id }); toast('Pago quitado'); } }
+  else if (act === 'delSale') { if (twoStep('¿Seguro? Toca otra vez')) { openSale = null; queue('borrarVenta', { id }); toast('Venta borrada'); } }
+  else if (act === 'delMov') { if (twoStep('¿Seguro?')) { queue('borrarMovimiento', { id }); toast('Movimiento borrado'); } }
+  else if (act === 'cliOpen') { openCli = openCli === id ? null : id; renderClientes(); }
+  else if (act === 'cliAddOpen') { $('#cliAdd').hidden = !$('#cliAdd').hidden; $('#caN').value = $('#clq').value.trim(); $('#caW').textContent = ''; if (!$('#cliAdd').hidden) $('#caN').focus(); }
+  else if (act === 'delCli') { if (twoStep('¿Seguro?')) { openCli = null; queue('borrarCliente', { id }); } }
+  else if (act === 'pUp' || act === 'pDown') queue('moverProducto', { id, dir: act === 'pUp' ? -1 : 1 });
+  else if (act === 'pTog') { const p = D.productos.find(x => x.id === id); if (p) queue('producto', { ...p, activo: p.activo === false }); }
+  else if (act === 'pDel') { if (twoStep('¿Seguro? Las ventas pasadas se conservan')) queue('borrarProducto', { id }); }
+  else if (act === 'syncNow') sync();
+  else if (act === 'logout') { if (twoStep(Q.length ? 'Hay cambios sin enviar. ¿Salir igual?' : '¿Seguro?')) logout(); }
+});
+
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'cq') renderCres();
+  else if (t.id === 'ncN' || t.id === 'ncT') checkNewCli();
+  else if (t.id === 'abono') updateTotal();
+  else if (t.dataset.price) {
+    const c = cart[t.dataset.price]; if (!c) return;
+    c.precio = num(t.value);
+    t.parentElement.querySelector('.st').textContent = money(c.precio * c.cant);
+    const p = D.productos.find(x => x.id === t.dataset.price), sm = t.parentElement.querySelector('.ln small');
+    if (sm) sm.textContent = c.precio !== p.precio ? 'Precio normal ' + money(p.precio) : '';
+    updateTotal();
+  }
+  else if (t.id === 'fQ') { fQ = t.value; renderVentas(); }
+  else if (t.id === 'clq') renderClientes();
+  else if (t.id === 'caN' || t.id === 'caT') { const d = findDup($('#caN').value, $('#caT').value); $('#caW').textContent = d ? `Ya existe ${d.nombre}${d.telefono ? ' (' + d.telefono + ')' : ''}.` : ''; }
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'fSeller') { fSeller = e.target.value; renderVentas(); }
+});
+$('#vSave').addEventListener('click', saveSale);
+
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  const f = e.target, kind = f.dataset.form, el = f.elements;
+  if (kind === 'pay') savePay(f);
+  else if (kind === 'cliEdit') {
+    const d = { id: f.dataset.id, nombre: el.nombre.value.trim(), telefono: el.telefono.value.trim(), nota: el.nota.value.trim() };
+    if (!d.nombre) return toast('El nombre no puede quedar vacío');
+    const dup = findDup(d.nombre, d.telefono, d.id); if (dup) return toast(`Ya existe ${dup.nombre}`);
+    queue('cliente', d); toast('Cliente guardado');
+  } else if (kind === 'prod') {
+    const p = D.productos.find(x => x.id === f.dataset.id); if (!p) return;
+    const nombre = el.nombre.value.trim(); if (!nombre) return toast('El nombre no puede quedar vacío');
+    queue('producto', { id: p.id, nombre, precio: num(el.precio.value), costo: num(el.costo.value), activo: p.activo !== false }); toast('Producto guardado');
+  } else if (kind === 'per') {
+    const d = { id: f.dataset.id, nombre: el.nombre.value.trim() };
+    if (!d.nombre) return toast('Falta el nombre');
+    const np = el.pin.value.trim(); if (np) { if (!/^\d{4,8}$/.test(np)) return toast('El PIN debe tener de 4 a 8 números'); d.pin = np; }
+    if (el.admin) d.admin = el.admin.checked; if (el.activo) d.activo = el.activo.checked;
+    queue('persona', d);
+    if (d.id === me.id && np) { pin = np; LS.set('pin', pin); }
+    toast('Guardado');
+  } else if (f.id === 'cliAdd') {
+    const d = { id: newId('c'), nombre: $('#caN').value.trim(), telefono: $('#caT').value.trim(), nota: $('#caO').value.trim() };
+    if (!d.nombre) return;
+    const dup = findDup(d.nombre, d.telefono); if (dup) { $('#caW').textContent = `Ya existe ${dup.nombre}.`; return; }
+    queue('cliente', d); f.reset(); f.hidden = true; $('#clq').value = ''; toast(`${d.nombre} agregado`);
+  } else if (f.id === 'pAdd') {
+    const nombre = $('#paN').value.trim(); if (!nombre) return;
+    queue('producto', { id: newId('p'), nombre, precio: num($('#paP').value), costo: num($('#paC').value), activo: true }); f.reset(); toast(`${nombre} agregado`);
+  } else if (f.id === 'uAdd') {
+    const nombre = $('#uaN').value.trim(), p = $('#uaP').value.trim();
+    if (!nombre || !/^\d{4,8}$/.test(p)) return toast('Escribe el nombre y un PIN de 4 a 8 números');
+    queue('persona', { id: newId('u'), nombre, pin: p, admin: $('#uaA').checked }); f.reset(); toast(`${nombre} agregada. Su PIN es para entrar en su celular.`);
+  } else if (f.id === 'movF') {
+    const monto = num($('#mMonto').value); if (!monto) return toast('Escribe el monto');
+    queue('movimiento', { id: newId('m'), tipo: movTipo, monto, fecha: $('#mFecha').value || today(), descripcion: $('#mDesc').value.trim() || TIPOS[movTipo].t, personaId: movQuien || me.id });
+    $('#mMonto').value = ''; $('#mDesc').value = ''; $('#mFecha').value = today();
+    toast(`${TIPOS[movTipo].t} guardado · ${money(monto)}`);
+  } else if (f.id === 'cfgF') {
+    queue('config', { meta: num($('#cfM').value), fechaBoda: $('#cfF').value || '' }); toast('Guardado');
+  }
+});
+
+function toast(m, undo) {
+  $('#tMsg').textContent = m;
+  undoFn = undo || null;
+  $('#tBtn').hidden = !undo;
+  $('#toast').classList.add('on');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => { $('#toast').classList.remove('on'); undoFn = null; }, undo ? 7000 : 3500);
+}
+$('#tBtn').addEventListener('click', () => { const f = undoFn; undoFn = null; $('#toast').classList.remove('on'); if (f) { f(); toast('Deshecho'); } });
+
+function route() {
+  const v = ['vender', 'cobrar', 'ventas', 'dinero', 'mas'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'vender';
+  for (const s of $$('main section')) s.classList.toggle('on', s.id === v);
+  for (const a of $$('nav a')) a.classList.toggle('on', a.dataset.v === v);
+  if (v === 'mas') renderMas();
+}
+addEventListener('hashchange', route);
+
+/* ================= entrada ================= */
+function showApp() {
+  $('#login').hidden = true; $('#app').hidden = false;
+  if (D) Q.forEach(applyLocal);
+  route(); render();
+}
+function logout(msg) {
+  pin = ''; me = null; D = null; Q = [];
+  ['pin', 'me', 'data', 'queue'].forEach(LS.del);
+  $('#app').hidden = true; $('#hsave').hidden = true;
+  showLogin(msg);
+}
+async function showLogin(msg) {
+  const L = $('#login'); L.hidden = false; $('#app').hidden = true;
+  if (!API) { setNet('off', 'Falta configurar'); L.innerHTML = '<h2>Falta un paso</h2><p class="muted">Pega el enlace de tu servidor (la URL que termina en /exec) en el archivo <b>config.js</b> y vuelve a publicar la app.</p>'; return; }
+  setNet('sync', 'Conectando…');
+  let st;
+  try { st = await call('estado'); setNet('ok', 'Conectado'); }
+  catch (e) { setNet('off', 'Sin conexión'); L.innerHTML = '<h2>Sin conexión</h2><p class="muted">Para entrar la primera vez necesitas internet.</p><button class="btn dark" onclick="location.reload()">Reintentar</button>'; return; }
+  if (!st.instalada) {
+    L.innerHTML = `<h2>¡Bienvenidos!</h2><p class="muted">Crea tu usuario. Serás quien administra la app y luego agregas a tu pareja en Más › Personas.</p>
+      <form id="first" class="stack" style="text-align:start"><label>Tu nombre<input id="fN" maxlength="40" required></label>
+      <label>Tu PIN (4 a 8 números)<input id="fP" inputmode="numeric" type="password" maxlength="8" required></label>
+      <label>Repite el PIN<input id="fP2" inputmode="numeric" type="password" maxlength="8" required></label><div id="fW" class="warn"></div>
+      <button class="big" type="submit">Empezar</button></form>`;
+    $('#first').addEventListener('submit', async e => {
+      e.preventDefault(); e.stopPropagation();
+      const n = $('#fN').value.trim(), p = $('#fP').value.trim();
+      if (!/^\d{4,8}$/.test(p)) return $('#fW').textContent = 'El PIN debe tener de 4 a 8 números.';
+      if (p !== $('#fP2').value.trim()) return $('#fW').textContent = 'Los PIN no coinciden.';
+      try { pin = p; await call('crearAdmin', { nombre: n, pin: p }); await login(p); } catch (er) { $('#fW').textContent = er.server ? er.message : 'Sin conexión. Intenta de nuevo.'; }
+    }, true);
+    return;
+  }
+  let typed = '';
+  const draw = (w) => {
+    L.innerHTML = `<h2>Entra con tu PIN</h2>${w ? `<p class="warn">${esc(w)}</p>` : ''}<div class="pinv">${[...Array(Math.max(4, typed.length))].map((_, i) => `<i class="${i < typed.length ? 'f' : ''}"></i>`).join('')}</div>
+      <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-k="${n}">${n}</button>`).join('')}<button data-k="del" aria-label="Borrar">⌫</button><button data-k="0">0</button><button data-k="ok" style="background:var(--plum);color:#fff">OK</button></div>`;
+  };
+  draw(msg);
+  L.onclick = async e => {
+    const b = e.target.closest('[data-k]'); if (!b) return;
+    const k = b.dataset.k;
+    if (k === 'del') typed = typed.slice(0, -1);
+    else if (k === 'ok') {
+      if (typed.length < 4) return;
+      const p = typed; typed = '';
+      draw(); setNet('sync', 'Entrando…');
+      try { await login(p); L.onclick = null; } catch (er) { setNet('ok', 'Conectado'); draw(er.server ? er.message : 'Sin conexión. Intenta de nuevo.'); }
+      return;
+    } else if (typed.length < 8) typed += k;
+    draw();
+  };
+}
+async function login(p) {
+  pin = p;
+  const j = await call('login');
+  me = j.yo; D = j.datos; Q = [];
+  LS.set('pin', pin); LS.set('me', me); LS.set('data', D); LS.set('queue', Q);
+  lastOk = Date.now();
+  showApp(); setNet('ok');
+}
+
+addEventListener('online', sync);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && pin) sync(); });
+setInterval(() => {
+  if (document.visibilityState !== 'visible' || !pin) return;
+  const a = document.activeElement;
+  if (a && a.matches && a.matches('input,textarea,select') && !Q.length) return; // no interrumpir mientras escribes
+  sync();
+}, 60000);
+
+if (pin && me && D) { showApp(); sync(); } else if (pin && API) { login(pin).catch(() => showLogin()); } else showLogin();
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}

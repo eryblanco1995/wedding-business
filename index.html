@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#3a1f35">
+<title>Wedding Business</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Nunito:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: warm, quick, a couple's shared notebook for a goal
+   IDEA: a savings jar for the wedding, filled one sale at a time
+   PICTURE: the working app; the jar is the ahorro hero with its progress ring
+   COLOUR and TYPE: deep plum band, champagne gold, coral for actions; Baloo 2 + Nunito
+   LAYOUT: header with the ahorro, one view at a time, tab bar at the thumb */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#1a1018);--card:light-dark(#faf4f7,#271a25);--line:light-dark(#eadbe3,#423040);
+--ink:light-dark(#2c1628,#f6e9f1);--soft:light-dark(#7a5d72,#c4a8bb);
+--plum:#3a1f35;--gold:#e2b04a;--coral:light-dark(#d6453a,#ff7d6e);--ok:light-dark(#22764a,#6fd39a);--warn:light-dark(#b45309,#f6b65b)}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Nunito,system-ui,sans-serif;overflow-x:clip;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+h1,h2,h3{font-family:"Baloo 2",Nunito,sans-serif;line-height:1.1;margin:0;text-wrap:balance}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+[hidden]{display:none!important}
+header{background:var(--plum);color:#fbeff6;padding:calc(12px + env(safe-area-inset-top)) max(4vw,16px) 14px}
+.hrow{display:flex;align-items:center;gap:10px;max-width:1000px;margin:auto}
+header h1{font-size:22px;font-weight:800}
+.hsave{margin-inline-start:auto;text-align:end;line-height:1.15}
+.hsave small{font-size:12px;font-weight:700;opacity:.8;display:block}
+.hsave b{font:800 22px "Baloo 2",sans-serif;color:var(--gold);white-space:nowrap}
+#net{max-width:1000px;margin:6px auto 0;font-size:13px;font-weight:700;display:flex;gap:8px;align-items:center;opacity:.9}
+#net i{width:9px;height:9px;border-radius:50%;background:#7bd99f;flex:none}
+#net.off i{background:#f6b65b}#net.sync i{background:#9cc3ff}
+nav{position:fixed;inset:auto 0 0 0;z-index:5;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav a{display:flex;flex-direction:column;align-items:center;gap:1px;padding:8px 2px;color:var(--soft);text-decoration:none;font-weight:800;font-size:12px;min-height:60px;position:relative}
+nav a svg{width:24px;height:24px}
+nav a.on{color:var(--coral)}
+nav a em{position:absolute;top:4px;left:calc(50% + 8px);background:var(--coral);color:#fff;font-style:normal;font-size:11px;border-radius:9px;padding:0 6px;line-height:18px}
+@media(min-width:800px){body{padding-bottom:40px}nav{position:sticky;top:0;inset:auto;display:flex;justify-content:center;border:0;border-bottom:1px solid var(--line)}nav a{flex-direction:row;gap:8px;font-size:15px;padding:12px 18px;min-height:0}nav a.on{box-shadow:inset 0 -3px 0 var(--coral)}nav a em{position:static}}
+main{max-width:1000px;margin:auto;padding:16px max(4vw,12px)}
+section{display:none}section.on{display:block}
+h2{font-size:26px;font-weight:800;margin:4px 0 12px}
+h3{font-size:19px;font-weight:800;margin-bottom:10px}
+.muted{color:var(--soft)}.sm{font-size:14px}
+.card{background:var(--card);border-radius:18px;padding:14px;margin-bottom:12px}
+.lab{font-size:14px;font-weight:800;color:var(--soft);margin-bottom:6px}
+label{font-size:14px;font-weight:800;color:var(--soft);display:grid;gap:4px}
+input:not([type=checkbox]),select,textarea{width:100%;font-size:16px;padding:10px 12px;border-radius:12px;border:2px solid var(--line);background:var(--bg);min-height:46px}
+input:focus,select:focus{border-color:var(--gold);outline:none}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:2px solid var(--line);background:var(--bg);border-radius:999px;padding:8px 14px;font-weight:800;font-size:15px;min-height:44px}
+.chip.on{background:var(--plum);color:#fff;border-color:var(--plum)}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;background:var(--bg);border:2px solid var(--line);border-radius:14px;padding:4px}
+.seg.s4{grid-template-columns:repeat(2,minmax(0,1fr))}
+.seg button{border:0;background:transparent;border-radius:10px;padding:8px 4px;font-weight:800;font-size:14px;min-height:42px}
+.seg button.on{background:var(--plum);color:#fff}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+@media(max-width:520px){.row2{grid-template-columns:minmax(0,1fr)}}
+.stack{display:grid;gap:12px}
+.btn{min-height:44px;border-radius:12px;border:2px solid var(--line);background:var(--bg);padding:8px 14px;font-weight:800}
+.btn.dark{background:var(--plum);color:#fff;border-color:var(--plum)}
+.btn.red{color:var(--coral)}
+.btn.sm{min-height:38px;padding:4px 12px;font-size:14px}
+.big{width:100%;min-height:58px;border:0;border-radius:16px;background:var(--coral);color:#fff;font:800 20px "Baloo 2",sans-serif}
+.big:disabled{opacity:.45}
+.link{border:0;background:none;color:var(--coral);font-weight:800;padding:6px 0;min-height:36px}
+a.link{text-decoration:none;display:inline-flex;align-items:center}
+.warn{color:var(--warn);font-weight:700;font-size:14px}
+.empty{padding:26px 16px;text-align:center;color:var(--soft);font-weight:700;background:var(--card);border-radius:16px}
+/* vender */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin-bottom:12px}
+.tile{background:var(--card);border:2px solid var(--line);border-radius:18px;padding:12px;text-align:start;display:flex;flex-direction:column;gap:4px;min-height:132px}
+.tile.has{border-color:var(--gold)}
+.tile .nm{font-weight:800;line-height:1.2}
+.tile .pr{color:var(--soft);font-weight:700;white-space:nowrap}
+.qty{display:flex;align-items:center;gap:6px;margin-top:auto}
+.qty button{width:44px;height:44px;border-radius:12px;border:0;background:var(--line);font-size:22px;font-weight:800}
+.qty button.plus{background:var(--gold);color:#2b1a05}
+.qty span{flex:1;text-align:center;font:800 22px "Baloo 2",sans-serif}
+.cres button{display:flex;width:100%;justify-content:space-between;gap:10px;text-align:start;border:0;border-bottom:1px solid var(--line);background:none;padding:12px 4px;min-height:48px;font-weight:700}
+.cres button small{color:var(--soft);font-weight:600}
+.cres .new{color:var(--coral);font-weight:800}
+.picked{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--bg);border:2px solid var(--gold);border-radius:14px;padding:8px 12px}
+.picked b{display:block}
+.ticket{background:var(--card);border:2px dashed var(--line);border-radius:18px;padding:14px;display:grid;gap:12px}
+.line{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:8px;align-items:center}
+.line .ln{font-weight:800}
+.line .ln small{display:block;color:var(--soft);font-weight:600}
+.line input{min-height:40px;padding:6px 10px;text-align:end}
+.line .st{font-weight:800;min-width:84px;text-align:end;white-space:nowrap}
+.total{display:flex;align-items:baseline;justify-content:space-between;gap:10px;border-top:2px solid var(--line);padding-top:10px}
+.total b{font:800 clamp(32px,8vw,44px)/1 "Baloo 2",sans-serif;white-space:nowrap}
+/* listas */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:12px 0}
+.kpi{background:var(--card);border-radius:16px;padding:12px}
+.kpi span{font-size:13px;font-weight:800;color:var(--soft)}
+.kpi b{display:block;font:800 clamp(22px,5vw,30px)/1.15 "Baloo 2",sans-serif;white-space:nowrap}
+.kpi.main{background:var(--plum);color:#fff}.kpi.main span{color:#e9cfe0}.kpi.main b{color:var(--gold)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-bottom:16px}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+.bars{display:flex;align-items:flex-end;gap:3px;height:160px;border-bottom:2px solid var(--line)}
+.bars div{flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%}
+.bars i{display:block;background:var(--gold);border-radius:5px 5px 0 0;min-height:2px}
+.bars div.t i{background:var(--coral)}
+.blab{display:flex;gap:3px;font-size:12px;color:var(--soft);margin-top:4px}.blab span{flex:1;text-align:center;white-space:nowrap;display:flex;justify-content:center}
+.hr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;margin-bottom:10px}
+.hr .n{font-weight:800}.hr .v{text-align:end;font-weight:800;white-space:nowrap}
+.meter{grid-column:1/-1;height:10px;border-radius:5px;background:var(--line);overflow:hidden}.meter i{display:block;height:100%;background:var(--gold)}
+.hr small{grid-column:1/-1;color:var(--soft);font-size:13px}
+.filters{display:grid;gap:10px;margin-bottom:6px}
+.day{margin:16px 0 4px;display:flex;justify-content:space-between;gap:10px;font-weight:800;border-bottom:2px solid var(--line);padding-bottom:4px}
+.rowb{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;width:100%;text-align:start;border:0;border-bottom:1px solid var(--line);background:none;padding:10px 2px}
+.rowb .t1{font-weight:800}.rowb .t2{font-size:14px;color:var(--soft)}
+.rowb .am{text-align:end;font-weight:800;white-space:nowrap}
+.badge{display:inline-block;font-size:12px;font-weight:800;border-radius:8px;padding:1px 8px;white-space:nowrap}
+.badge.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.badge.due{background:color-mix(in srgb,var(--coral) 15%,transparent);color:var(--coral)}
+.badge.pend{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.detail{background:var(--card);border-radius:14px;padding:12px;margin:6px 0 10px;display:grid;gap:8px}
+.pl{display:flex;justify-content:space-between;gap:10px;align-items:center;font-size:15px}
+.payf{display:grid;gap:10px;background:var(--bg);border:2px solid var(--gold);border-radius:14px;padding:12px}
+.debtor{background:var(--card);border-radius:18px;padding:14px;margin-bottom:12px}
+.dh{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.dh b{font-size:18px}.dh .amt{font:800 24px "Baloo 2",sans-serif;color:var(--coral);white-space:nowrap}
+.dv{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:10px 0;border-bottom:1px solid var(--line);align-items:center}
+.acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+/* dinero */
+.jar{background:var(--plum);color:#fff;border-radius:22px;padding:18px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:18px;align-items:center;margin-bottom:12px}
+.jar svg{width:120px;height:120px}
+.jar small{color:#e9cfe0;font-weight:700;display:block}
+.jar b{font:800 clamp(32px,8vw,46px)/1 "Baloo 2",sans-serif;color:var(--gold);white-space:nowrap}
+.jar p{margin:6px 0 0;color:#f1dcea;font-size:14px;font-weight:600}
+@media(max-width:420px){.jar{grid-template-columns:minmax(0,1fr)}.jar svg{width:96px;height:96px}}
+.eq .hr{margin:0;padding:8px 0;border-bottom:1px solid var(--line)}
+.eq .tot{font:800 20px "Baloo 2",sans-serif;border:0}
+.pos{color:var(--ok)}.neg{color:var(--coral)}
+.tag{font-size:12px;font-weight:800;border-radius:8px;padding:1px 8px;background:var(--line);white-space:nowrap}
+/* login */
+#login{max-width:380px;margin:30px auto;padding:0 16px;text-align:center}
+#login h2{margin-top:8px}
+.pinv{display:flex;justify-content:center;gap:12px;margin:18px 0}
+.pinv i{width:16px;height:16px;border-radius:50%;border:2px solid var(--soft)}.pinv i.f{background:var(--plum);border-color:var(--plum)}
+.pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.pad button{min-height:64px;border-radius:16px;border:0;background:var(--card);font:800 26px "Baloo 2",sans-serif}
+#toast{position:fixed;left:50%;bottom:calc(88px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);opacity:0;pointer-events:none;background:var(--ink);color:var(--bg);border-radius:14px;padding:10px 12px 10px 16px;display:flex;gap:12px;align-items:center;font-weight:800;transition:.25s;z-index:9;width:max-content;max-width:92vw}
+#toast.on{opacity:1;transform:translateX(-50%);pointer-events:auto}
+#toast button{border:0;background:var(--gold);color:#2b1a05;border-radius:10px;padding:8px 12px;font-weight:800;min-height:40px}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="hrow">
+    <svg width="40" height="30" viewBox="0 0 40 30" aria-hidden="true"><circle cx="14" cy="17" r="9.5" fill="none" stroke="#e2b04a" stroke-width="3.2"/><circle cx="26" cy="17" r="9.5" fill="none" stroke="#f6dca0" stroke-width="3.2"/><path d="M11 5l3-3 3 3-3 2z" fill="#fff"/></svg>
+    <h1>Wedding Business</h1>
+    <div class="hsave" id="hsave" hidden><small>Ahorro boda</small><b id="hAhorro">$0</b></div>
+  </div>
+  <div id="net"><i></i><span id="netT">Cargando…</span></div>
+</header>
+
+<div id="login" hidden></div>
+
+<div id="app" hidden>
+<nav id="nav">
+  <a href="#vender" data-v="vender"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Vender</a>
+  <a href="#cobrar" data-v="cobrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>Cobrar<em id="dueN" hidden></em></a>
+  <a href="#ventas" data-v="ventas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>Ventas</a>
+  <a href="#dinero" data-v="dinero"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="9" cy="13" r="6"/><circle cx="15" cy="13" r="6"/></svg>Dinero</a>
+  <a href="#mas" data-v="mas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>Más</a>
+</nav>
+<main>
+  <!-- VENDER -->
+  <section id="vender">
+    <div class="card"><div class="lab">¿Quién vende?</div><div class="chips" id="vSellers"></div></div>
+    <div class="card">
+      <div class="lab">Cliente</div>
+      <div id="cliSel"></div>
+      <div id="cliPick">
+        <input id="cq" placeholder="Buscar por nombre o teléfono" autocomplete="off">
+        <div class="cres" id="cres"></div>
+        <div id="newCli" class="stack" style="margin-top:10px" hidden>
+          <div class="row2"><label>Nombre del cliente nuevo<input id="ncN" maxlength="60"></label><label>Teléfono (opcional)<input id="ncT" inputmode="tel" maxlength="30"></label></div>
+          <div id="ncW" class="warn"></div>
+          <div class="acts" style="margin:0"><button class="btn dark" data-act="cliNewOk">Usar este cliente</button><button class="btn" data-act="cliNewNo">Cancelar</button></div>
+        </div>
+        <p class="muted sm" id="noCli" style="margin:8px 0 0">Sin cliente: solo para ventas que se pagan completas.</p>
+      </div>
+    </div>
+    <div id="vNote"></div>
+    <div class="grid" id="tiles"></div>
+    <div class="ticket" id="ticket">
+      <div id="lines" class="stack"></div>
+      <div class="total"><span class="muted" id="tUnits">Toca un producto para agregarlo</span><b id="tTotal">$0</b></div>
+      <div><div class="lab">Pago</div>
+        <div class="seg" id="modes"><button data-m="todo">Pagó todo</button><button data-m="abono">Abonó</button><button data-m="debe">Queda debiendo</button></div></div>
+      <label id="abonoRow" hidden>¿Cuánto abonó?<input id="abono" inputmode="numeric" placeholder="0"></label>
+      <div id="metodoRow"><div class="lab">¿Cómo pagó?</div><div class="chips" id="metodos"></div></div>
+      <div class="row2"><label>Fecha de la venta<input type="date" id="vFecha"></label><label>Nota (opcional)<input id="vNota" maxlength="140" placeholder="Ej: domicilio"></label></div>
+      <div id="vWarn" class="warn"></div>
+      <button class="big" id="vSave" disabled>Registrar venta</button>
+    </div>
+  </section>
+
+  <!-- COBRAR -->
+  <section id="cobrar">
+    <h2>Por cobrar</h2>
+    <div id="dueSum"></div>
+    <div id="dueList"></div>
+  </section>
+
+  <!-- VENTAS -->
+  <section id="ventas">
+    <h2>Ventas</h2>
+    <div class="filters">
+      <div class="chips periods" data-k="pv"></div>
+      <div class="row2"><select id="fSeller" aria-label="Vendedor"></select><input id="fQ" placeholder="Buscar cliente o producto" autocomplete="off"></div>
+    </div>
+    <div class="kpis" id="vKpis"></div>
+    <div class="cols">
+      <div class="card"><h3 id="chartT">Ventas por día</h3><div class="bars" id="bars"></div><div class="blab" id="blab"></div><div id="barCap" class="muted sm" style="margin-top:6px">Toca una barra para ver el día</div></div>
+      <div class="card"><h3>Por producto</h3><div id="byProd"></div><h3 style="margin-top:14px">Por vendedor</h3><div id="bySeller"></div></div>
+      <div class="card"><h3>Mejores clientes</h3><div id="byCli"></div></div>
+      <div class="card"><h3>Cobros por medio de pago</h3><div id="byPay"></div></div>
+    </div>
+    <h3>Historial</h3>
+    <div class="seg" id="fEstado" style="margin-bottom:6px"><button data-e="todas">Todas</button><button data-e="pend">Pendientes</button><button data-e="pagas">Pagadas</button></div>
+    <div id="vList"></div>
+  </section>
+
+  <!-- DINERO -->
+  <section id="dinero">
+    <div class="jar" id="jar"></div>
+    <div class="cols">
+      <div class="card eq"><h3>Balance total</h3><div id="eq"></div></div>
+      <div class="card">
+        <h3>Registrar movimiento</h3>
+        <form id="movF" class="stack">
+          <div class="seg s4" id="movTipo"><button type="button" data-t="compra">Compra negocio</button><button type="button" data-t="personal">Gasto personal</button><button type="button" data-t="boda">Pago de la boda</button><button type="button" data-t="aporte">Aporte</button></div>
+          <p class="muted sm" id="movHelp" style="margin:0"></p>
+          <div class="row2"><label>Monto<input id="mMonto" inputmode="numeric" placeholder="0" required></label><label>Fecha<input type="date" id="mFecha"></label></div>
+          <label>Descripción<input id="mDesc" maxlength="140" placeholder="Ej: harina y pollo"></label>
+          <div><div class="lab">¿Quién?</div><div class="chips" id="mQuien"></div></div>
+          <button class="big" type="submit">Guardar movimiento</button>
+        </form>
+      </div>
+    </div>
+    <h3>Movimientos</h3>
+    <div class="chips periods" data-k="pm" style="margin-bottom:6px"></div>
+    <div id="mSum" class="muted sm"></div>
+    <div id="mList"></div>
+  </section>
+
+  <!-- MÁS -->
+  <section id="mas">
+    <div class="seg s4" id="masTabs" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px"><button data-t="clientes">Clientes</button><button data-t="productos">Productos</button><button data-t="personas">Personas</button><button data-t="ajustes">Ajustes</button></div>
+    <div id="mClientes">
+      <div class="row2" style="margin-bottom:10px"><input id="clq" placeholder="Buscar cliente" autocomplete="off"><button class="btn dark" data-act="cliAddOpen">+ Nuevo cliente</button></div>
+      <form id="cliAdd" class="card stack" hidden>
+        <div class="row2"><label>Nombre<input id="caN" maxlength="60" required></label><label>Teléfono<input id="caT" inputmode="tel" maxlength="30"></label></div>
+        <label>Nota<input id="caO" maxlength="140" placeholder="Ej: vecina del 3er piso"></label>
+        <div id="caW" class="warn"></div>
+        <button class="btn dark" type="submit">Guardar cliente</button>
+      </form>
+      <div id="cList"></div>
+    </div>
+    <div id="mProductos">
+      <p class="muted sm" style="margin-top:0">Cambiar un precio aplica solo a ventas nuevas: las anteriores conservan el precio con que se vendieron. El costo es opcional y sirve para calcular la ganancia.</p>
+      <div id="pList"></div>
+      <form id="pAdd" class="card stack" style="margin-top:12px">
+        <h3 style="margin:0">Agregar producto</h3>
+        <label>Nombre<input id="paN" maxlength="60" required placeholder="Ej: Pastel de queso"></label>
+        <div class="row2"><label>Precio de venta<input id="paP" inputmode="numeric" placeholder="0"></label><label>Costo (opcional)<input id="paC" inputmode="numeric" placeholder="0"></label></div>
+        <button class="btn dark" type="submit">Agregar</button>
+      </form>
+    </div>
+    <div id="mPersonas">
+      <p class="muted sm" style="margin-top:0">Cada persona entra con su propio PIN, y así queda registrado quién vendió y quién registró cada cosa.</p>
+      <div id="uList"></div>
+      <form id="uAdd" class="card stack" style="margin-top:12px">
+        <h3 style="margin:0">Agregar persona</h3>
+        <div class="row2"><label>Nombre<input id="uaN" maxlength="40" required></label><label>PIN (4 a 8 números)<input id="uaP" inputmode="numeric" maxlength="8" required></label></div>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="uaA" style="width:22px;height:22px"> Puede administrar personas</label>
+        <button class="btn dark" type="submit">Agregar persona</button>
+      </form>
+    </div>
+    <div id="mAjustes">
+      <form id="cfgF" class="card stack">
+        <h3 style="margin:0">La boda</h3>
+        <div class="row2"><label>Meta de ahorro<input id="cfM" inputmode="numeric" placeholder="Ej: 20000000"></label><label>Fecha de la boda<input type="date" id="cfF"></label></div>
+        <button class="btn dark" type="submit">Guardar</button>
+      </form>
+      <div class="card stack">
+        <h3 style="margin:0">Datos</h3>
+        <p class="muted sm" style="margin:0">Todo se guarda en tu hoja de Google, en tu Drive. Puedes abrirla, filtrarla o descargarla a Excel.</p>
+        <a class="btn" id="sheetLink" target="_blank" rel="noopener" style="text-align:center;text-decoration:none;display:grid;place-items:center">Abrir hoja de Google</a>
+        <div id="qInfo" class="muted sm"></div>
+        <button class="btn" data-act="syncNow">Sincronizar ahora</button>
+      </div>
+      <div class="card stack">
+        <div id="whoami" class="muted sm"></div>
+        <button class="btn red" data-act="logout">Cerrar sesión en este celular</button>
+      </div>
+    </div>
+  </section>
+</main>
+</div>
+<div id="toast" role="status"><span id="tMsg"></span><button id="tBtn">Deshacer</button></div>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
