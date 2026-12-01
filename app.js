@@ -57,7 +57,7 @@ let X = {};
 let cart = {}, seller = LS.get('seller', ''), client = null, modo = 'todo', metodo = LS.get('metodo', 'Efectivo');
 let P = { pv: 'mes', pm: 'mes' }, fSeller = '', fEstado = 'todas', fQ = '', openSale = null, payForm = null, masTab = 'clientes', openCli = null;
 let movTipo = 'compra', movQuien = '', toastT = null, undoFn = null, syncing = false, lastOk = 0;
-let autoDay = today(), hiddenAt = 0;
+let autoDay = today(), hiddenAt = 0, unlocked = false; // unlocked: ya se puso el PIN en esta sesión (solo en memoria)
 priv = LS.get('ocultar', true);
 let tipo = 'venta', editing = null, editFrom = 'ventas', pendTab = '', delivForm = null;
 
@@ -679,7 +679,7 @@ document.addEventListener('click', e => {
   else if (act === 'pTog') { const p = D.productos.find(x => x.id === id); if (p) queue('producto', { ...p, activo: p.activo === false }); }
   else if (act === 'pDel') { if (twoStep('¿Seguro? Las ventas pasadas se conservan')) queue('borrarProducto', { id }); }
   else if (act === 'syncNow') sync();
-  else if (act === 'eye') { if (priv) openPriv(); else { priv = true; render(); } }
+  else if (act === 'eye') { if (!priv) { priv = true; render(); } else if (unlocked) { priv = false; render(); } else openPriv(); }
   else if (act === 'privNo') closePriv();
   else if (act === 'usarHoy') { $('#vFecha').value = today(); updateTotal(); }
   else if (act === 'msgReset') { $('#' + a.dataset.k).value = a.dataset.k === 'msC' ? MSG_COBRO : MSG_PEDIDO; previewMsgs(); }
@@ -769,7 +769,7 @@ function openPriv() {
 function closePriv() { $('#privBox').hidden = true; $('#privPin').blur(); }
 $('#privF').addEventListener('submit', e => {
   e.preventDefault(); e.stopPropagation();
-  if ($('#privPin').value.trim() === String(pin)) { priv = false; closePriv(); render(); toast('Valores visibles. Toca el ojo para ocultarlos.'); }
+  if ($('#privPin').value.trim() === String(pin)) { priv = false; unlocked = true; closePriv(); render(); toast('Listo. Mientras la app siga abierta, el ojo muestra y oculta sin pedir PIN.'); }
   else { $('#privW').textContent = 'PIN incorrecto'; $('#privPin').value = ''; }
 }, true);
 function toast(m, undo) {
@@ -807,6 +807,7 @@ function showApp() {
 function logout(msg) {
   pin = ''; me = null; D = null; Q = [];
   ['pin', 'me', 'data', 'queue'].forEach(LS.del);
+  unlocked = false; priv = LS.get('ocultar', true);
   $('#app').hidden = true; $('#hsave').hidden = true; $('#eye').hidden = true; $('#privBox').hidden = true;
   showLogin(msg);
 }
@@ -864,7 +865,9 @@ async function login(p) {
 addEventListener('online', sync);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
-  if (LS.get('ocultar', true) && !priv && hiddenAt && Date.now() - hiddenAt > 60000) { priv = true; render(); }
+  const fuera = hiddenAt ? Date.now() - hiddenAt : 0;
+  if (fuera > 15 * 60000) unlocked = false;                       // más de 15 min fuera = app cerrada: pide el PIN otra vez
+  if (LS.get('ocultar', true) && !priv && fuera > 60000) { priv = true; render(); }
   newDay(); if (pin) sync();
 });
 setInterval(() => {
