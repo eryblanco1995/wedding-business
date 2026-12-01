@@ -31,6 +31,20 @@ const TIPOS = {
   boda:     { t: 'Pago de la boda', s: -1, h: 'Salón, vestido, anillos, fotógrafo… lo que ya pagaron de la boda.' },
   aporte:   { t: 'Aporte', s: 1, h: 'Dinero que meten aparte al ahorro (por ejemplo, un ahorro que ya tenían).' }
 };
+const MSG_COBRO = `¡Hola [persona]! Espero que estés muy bien 😊 Te escribo para recordarte el pago de los pasteles, que quedó pendiente: son $[valor].
+
+Estos son mis medios de pago:
+
+Nequi
+📱 Número: 3226522758
+🔑 Llave: @NEQUIERY61
+
+Cuando hagas el pago, envíame el comprobante, por favor. ¡Gracias! 😊`;
+const MSG_PEDIDO = `¡Hola [persona]! 😊 Tu pedido de [detalle] está listo para el [fecha].
+
+Valor pendiente: $[valor].
+
+¡Gracias por tu compra!`;
 const PERIODS = [['hoy', 'Hoy'], ['7d', '7 días'], ['mes', 'Este mes'], ['mesp', 'Mes pasado'], ['todo', 'Todo']];
 
 /* ================= estado ================= */
@@ -39,6 +53,7 @@ let X = {};
 let cart = {}, seller = LS.get('seller', ''), client = null, modo = 'todo', metodo = LS.get('metodo', 'Efectivo');
 let P = { pv: 'mes', pm: 'mes' }, fSeller = '', fEstado = 'todas', fQ = '', openSale = null, payForm = null, masTab = 'clientes', openCli = null;
 let movTipo = 'compra', movQuien = '', toastT = null, undoFn = null, syncing = false, lastOk = 0;
+let tipo = 'venta', editing = null, editFrom = 'ventas', pendTab = '', delivForm = null;
 
 /* ================= servidor ================= */
 async function call(accion, datos) {
@@ -98,8 +113,20 @@ function applyLocal({ op, datos: d }) {
     if (d.nuevoCliente) { cid = d.nuevoCliente.id; up(D.clientes, { id: cid, nombre: d.nuevoCliente.nombre, telefono: d.nuevoCliente.telefono || '', nota: '' }); }
     const total = d.items.reduce((a, i) => a + i.precio * i.cant, 0);
     D.ventas.push({ id: d.id, fecha: d.fecha, clienteId: cid, vendedorId: d.vendedorId, total, items: d.items, nota: d.nota || '',
-                    detalle: d.items.map(i => `${i.cant}× ${i.nombre}`).join(', '), pend: true });
+                    detalle: d.items.map(i => `${i.cant}× ${i.nombre}`).join(', '), pend: true,
+                    estado: d.estado === 'pedido' ? 'pedido' : 'entregada', fechaPedido: d.estado === 'pedido' ? d.fechaPedido : '' });
     if (d.pago && d.pago.monto > 0) D.pagos.push({ id: d.pago.id, ventaId: d.id, fecha: d.pago.fecha, monto: Math.min(d.pago.monto, total), metodo: d.pago.metodo, pend: true });
+  } else if (op === 'editarVenta') {
+    const v = D.ventas.find(x => x.id === d.id); if (!v) return;
+    let cid = d.clienteId || '';
+    if (d.nuevoCliente) { cid = d.nuevoCliente.id; up(D.clientes, { id: cid, nombre: d.nuevoCliente.nombre, telefono: d.nuevoCliente.telefono || '', nota: '' }); }
+    Object.assign(v, { fecha: d.fecha, clienteId: cid, vendedorId: d.vendedorId, items: d.items, nota: d.nota || '', pend: true,
+      total: d.items.reduce((a, i) => a + i.precio * i.cant, 0), detalle: d.items.map(i => `${i.cant}× ${i.nombre}`).join(', ') });
+  } else if (op === 'entregar') {
+    const v = D.ventas.find(x => x.id === d.id); if (!v) return;
+    if (d.estado === 'pedido') Object.assign(v, { estado: 'pedido', fecha: d.fecha || v.fecha, fechaPedido: v.fechaPedido || v.fecha, pend: true });
+    else Object.assign(v, { estado: 'entregada', fecha: d.fecha, pend: true });
+    if (d.pago && d.pago.monto > 0 && !D.pagos.some(p => p.id === d.pago.id)) D.pagos.push({ ...d.pago, ventaId: d.id, pend: true });
   } else if (op === 'pago') {
     if (!D.pagos.some(p => p.id === d.id)) D.pagos.push({ ...d, pend: true });
   } else if (op === 'borrarPago') D.pagos = D.pagos.filter(p => p.id !== d.id);
@@ -137,8 +164,10 @@ function derive() {
   X.bal = { cobrado, compra: mv('compra'), personal: mv('personal'), boda: mv('boda'), aporte: mv('aporte') };
   X.bal.disponible = cobrado + X.bal.aporte - X.bal.compra - X.bal.personal - X.bal.boda;
   X.bal.utilidad = cobrado - X.bal.compra;
-  X.bal.deben = D.ventas.reduce((a, v) => a + X.saldo[v.id], 0);
+  X.bal.deben = D.ventas.filter(isSale).reduce((a, v) => a + X.saldo[v.id], 0);
+  X.ped = D.ventas.filter(v => v.estado === 'pedido').sort((a, b) => a.fecha.localeCompare(b.fecha));
 }
+const isSale = v => v.estado !== 'pedido';
 const cliName = id => (X.cli[id] && X.cli[id].nombre) || (id ? 'Cliente' : 'Sin cliente');
 const perName = id => (X.per[id] && X.per[id].nombre) || '—';
 const sortedProducts = () => [...D.productos].sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.nombre.localeCompare(b.nombre));
@@ -163,7 +192,7 @@ function render() {
   derive();
   $('#hsave').hidden = false;
   $('#hAhorro').textContent = money(X.bal.disponible);
-  const nDue = new Set(D.ventas.filter(v => X.saldo[v.id] > 0).map(v => v.clienteId)).size;
+  const nDue = new Set(D.ventas.filter(v => isSale(v) && X.saldo[v.id] > 0).map(v => v.clienteId)).size + X.ped.length;
   $('#dueN').hidden = !nDue; $('#dueN').textContent = nDue;
   if (!syncing) setNet($('#net').className === 'off' ? 'off' : 'ok');
   renderPeriods(); renderVender(); renderCobrar(); renderVentas(); renderDinero(); renderMas();
@@ -174,13 +203,26 @@ function renderPeriods() {
 
 /* ---------- Vender ---------- */
 function renderVender() {
+  const ev = editing && X.venta[editing];
+  if (editing && !ev) editing = null;
+  const esPedido = ev ? ev.estado === 'pedido' : tipo === 'pedido';
+  $('#editBar').hidden = !ev;
+  if (ev) { $('#editT').textContent = `Editando ${ev.estado === 'pedido' ? 'pedido' : 'venta'} de ${cliName(ev.clienteId)}`; $('#editS').textContent = `Pagos ya registrados: ${money(X.pagado[ev.id])}. Los pagos no cambian aquí.`; }
+  $('#tipoRow').hidden = !!ev;
+  for (const b of $$('#tipoRow [data-tipo]')) b.classList.toggle('on', b.dataset.tipo === tipo);
+  $('#pagoBlock').hidden = !!ev;
+  $('#vFechaL').textContent = esPedido ? 'Fecha de entrega' : 'Fecha de la venta';
+  $('#abonoL').textContent = esPedido ? '¿Cuánto dio de anticipo?' : '¿Cuánto abonó?';
+  const ml = esPedido ? ['Pagó todo', 'Dio anticipo', 'Paga al entregar'] : ['Pagó todo', 'Abonó', 'Queda debiendo'];
+  $$('#modes button').forEach((b, i) => b.textContent = ml[i]);
+  $('#noCli').textContent = esPedido ? 'Los pedidos necesitan cliente.' : 'Sin cliente: solo para ventas que se pagan completas.';
   const ppl = activePeople();
   if (!ppl.some(p => p.id === seller)) seller = (ppl.find(p => p.id === me.id) || ppl[0] || {}).id || '';
   $('#vSellers').innerHTML = ppl.map(p => `<button class="chip${p.id === seller ? ' on' : ''}" data-seller="${esc(p.id)}">${esc(p.nombre)}</button>`).join('');
   // cliente
   if (client) {
     const c = client.nuevo || X.cli[client.id] || {};
-    const debe = client.id ? D.ventas.filter(v => v.clienteId === client.id).reduce((a, v) => a + X.saldo[v.id], 0) : 0;
+    const debe = client.id ? D.ventas.filter(v => isSale(v) && v.clienteId === client.id).reduce((a, v) => a + X.saldo[v.id], 0) : 0;
     $('#cliSel').innerHTML = `<div class="picked"><div><b>${esc(c.nombre)}</b><small class="muted">${esc(c.telefono || '')}${client.nuevo ? ' · cliente nuevo' : ''}${debe ? ' · ya debe ' + money(debe) : ''}</small></div><button class="link" data-act="cliClear">Cambiar</button></div>`;
   } else $('#cliSel').innerHTML = '';
   $('#cliPick').hidden = !!client;
@@ -190,23 +232,24 @@ function renderVender() {
   const sinPrecio = act.filter(p => !p.precio);
   $('#vNote').innerHTML = !act.length ? '<div class="card">Aún no hay productos. <a class="link" href="#mas" data-goto="productos">Agrégalos en Más › Productos</a></div>'
     : sinPrecio.length ? `<div class="card warn">Falta el precio de: ${sinPrecio.map(p => esc(p.nombre)).join(', ')}. <a class="link" href="#mas" data-goto="productos">Ponles precio</a></div>` : '';
-  for (const id in cart) if (!act.some(p => p.id === id)) delete cart[id];
   $('#tiles').innerHTML = act.map(p => {
     const q = cart[p.id] ? cart[p.id].cant : 0;
     return `<div class="tile${q ? ' has' : ''}" data-pid="${esc(p.id)}"><span class="nm">${esc(p.nombre)}</span><span class="pr">${money(p.precio)}</span>
       <div class="qty"><button class="minus" aria-label="Quitar uno" ${q ? '' : 'disabled'}>−</button><span>${q}</span><button class="plus" aria-label="Agregar uno">+</button></div></div>`;
   }).join('');
-  $('#lines').innerHTML = act.filter(p => cart[p.id]).map(p => {
-    const c = cart[p.id];
-    return `<div class="line" data-pid="${esc(p.id)}"><div class="ln">${c.cant}× ${esc(p.nombre)}<small>${c.precio !== p.precio ? 'Precio normal ' + money(p.precio) : ''}</small></div>
-      <input inputmode="numeric" aria-label="Precio por unidad de ${esc(p.nombre)}" value="${c.precio}" data-price="${esc(p.id)}"><span class="st">${money(c.precio * c.cant)}</span></div>`;
+  const ord = Object.fromEntries(sortedProducts().map((p, i) => [p.id, i]));
+  $('#lines').innerHTML = Object.entries(cart).sort((a, b) => (ord[a[0]] ?? 999) - (ord[b[0]] ?? 999)).map(([k, c]) => {
+    const p = D.productos.find(x => x.id === c.pid);
+    return `<div class="line"><div class="ln">${esc(c.nombre)}<small>${p && c.precio !== p.precio ? 'Precio normal ' + money(p.precio) : ''}</small></div><span class="st">${money(c.precio * c.cant)}</span>
+      <div class="lq"><button data-lq="-1" data-k="${esc(k)}" aria-label="Quitar uno">−</button><span>${c.cant}</span><button data-lq="1" data-k="${esc(k)}" aria-label="Agregar uno">+</button></div>
+      <label>c/u <input inputmode="numeric" aria-label="Precio por unidad de ${esc(c.nombre)}" value="${c.precio}" data-price="${esc(k)}"></label></div>`;
   }).join('');
   for (const b of $$('#modes button')) b.classList.toggle('on', b.dataset.m === modo);
   $('#abonoRow').hidden = modo !== 'abono';
   $('#metodoRow').hidden = modo === 'debe';
   $('#metodos').innerHTML = PAYS.map(m => `<button class="chip${m === metodo ? ' on' : ''}" data-metodo="${m}">${m}</button>`).join('');
   if (!$('#vFecha').value) $('#vFecha').value = today();
-  $('#vFecha').max = today();
+  if (esPedido) $('#vFecha').removeAttribute('max'); else $('#vFecha').max = today();
   updateTotal();
 }
 function cartTotal() { let t = 0, u = 0; for (const id in cart) { t += cart[id].precio * cart[id].cant; u += cart[id].cant; } return { t, u }; }
@@ -216,12 +259,17 @@ function updateTotal() {
   $('#tUnits').textContent = u ? plural(u, 'unidad', 'unidades') : 'Toca un producto para agregarlo';
   let w = '';
   const ab = num($('#abono').value);
+  const ev = editing && X.venta[editing], esPedido = ev ? ev.estado === 'pedido' : tipo === 'pedido';
   if (!seller) w = 'Agrega una persona en Más › Personas.';
-  else if (u && modo !== 'todo' && !client) w = 'Para dejar saldo pendiente, elige o crea el cliente.';
-  else if (u && modo === 'abono' && (!ab || ab >= t)) w = ab >= t && t ? 'El abono es igual o mayor al total: usa "Pagó todo".' : 'Escribe cuánto abonó.';
+  else if (u && esPedido && !client) w = 'Para un pedido, elige o crea el cliente.';
+  else if (ev && u && t < X.pagado[ev.id]) w = `Ya pagó ${money(X.pagado[ev.id])}: el total no puede quedar menor. Quita un pago desde Ventas si hace falta.`;
+  else if (ev && u && !client && t > X.pagado[ev.id]) w = 'Para dejar saldo pendiente, elige el cliente.';
+  else if (!ev && u && modo !== 'todo' && !client) w = 'Para dejar saldo pendiente, elige o crea el cliente.';
+  else if (!ev && u && modo === 'abono' && (!ab || ab >= t)) w = ab >= t && t ? 'El valor es igual o mayor al total: usa "Pagó todo".' : 'Escribe cuánto pagó.';
   $('#vWarn').textContent = w;
   $('#vSave').disabled = !u || !!w;
-  $('#vSave').textContent = u ? `Registrar venta · ${money(t)}` : 'Registrar venta';
+  const lbl = ev ? 'Guardar cambios' : esPedido ? 'Registrar pedido' : 'Registrar venta';
+  $('#vSave').textContent = u ? `${lbl} · ${money(t)}` : lbl;
 }
 function renderCres() {
   const raw = $('#cq').value, q = normal(raw), qd = raw.replace(/\D/g, '');
@@ -234,7 +282,7 @@ function renderCres() {
   const exact = q && D.clientes.some(c => normal(c.nombre) === q);
   $('#cres').innerHTML = (!q && list.length ? '<div class="muted sm" style="margin-top:8px">Recientes</div>' : '') +
     list.map(c => {
-      const debe = D.ventas.filter(v => v.clienteId === c.id).reduce((a, v) => a + X.saldo[v.id], 0);
+      const debe = D.ventas.filter(v => isSale(v) && v.clienteId === c.id).reduce((a, v) => a + X.saldo[v.id], 0);
       return `<button data-act="cliPick" data-id="${esc(c.id)}"><span>${esc(c.nombre)}<br><small>${esc(c.telefono)}</small></span><small>${debe ? 'Debe ' + money(debe) : ''}</small></button>`;
     }).join('') +
     (q && !exact ? `<button class="new" data-act="cliNew">+ Crear cliente nuevo: “${esc(raw.trim())}”</button>` : '');
@@ -249,17 +297,41 @@ function saveSale() {
   const { t, u } = cartTotal();
   if (!u) return;
   const fecha = $('#vFecha').value || today();
-  const items = sortedProducts().filter(p => cart[p.id]).map(p => ({ pid: p.id, nombre: p.nombre, precio: cart[p.id].precio, cant: cart[p.id].cant }));
-  const d = { id: newId('v'), fecha, vendedorId: seller, items, nota: $('#vNota').value.trim() };
+  const items = Object.values(cart).filter(c => c.cant > 0).map(c => ({ pid: c.pid, nombre: c.nombre, precio: c.precio, cant: c.cant }));
+  const d = { id: editing || newId('v'), fecha, vendedorId: seller, items, nota: $('#vNota').value.trim() };
   if (client && client.nuevo) d.nuevoCliente = client.nuevo; else if (client) d.clienteId = client.id;
+  LS.set('seller', seller);
+  if (editing) {
+    const back = editFrom;
+    resetVender();
+    queue('editarVenta', d);
+    toast('Cambios guardados');
+    location.hash = '#' + back;
+    return;
+  }
+  const esPedido = tipo === 'pedido';
+  if (esPedido) { d.estado = 'pedido'; d.fechaPedido = today(); }
   const monto = modo === 'todo' ? t : modo === 'abono' ? num($('#abono').value) : 0;
-  if (monto > 0) d.pago = { id: newId('g'), monto, fecha, metodo };
-  LS.set('seller', seller); LS.set('metodo', metodo);
-  cart = {}; client = null; modo = 'todo';
-  $('#vNota').value = ''; $('#abono').value = ''; $('#cq').value = ''; $('#vFecha').value = today(); $('#newCli').hidden = true;
+  if (monto > 0) d.pago = { id: newId('g'), monto, fecha: esPedido ? today() : fecha, metodo };
+  LS.set('metodo', metodo);
+  resetVender();
   queue('venta', d);
-  toast(`Venta registrada · ${money(t)}`, () => queue('borrarVenta', { id: d.id }));
+  toast(`${esPedido ? 'Pedido' : 'Venta'} registrad${esPedido ? 'o' : 'a'} · ${money(t)}`, () => queue('borrarVenta', { id: d.id }));
   scrollTo({ top: 0 });
+}
+function resetVender() {
+  cart = {}; client = null; modo = 'todo'; editing = null; tipo = 'venta';
+  $('#vNota').value = ''; $('#abono').value = ''; $('#cq').value = ''; $('#vFecha').value = today(); $('#newCli').hidden = true;
+}
+function startEdit(id, from) {
+  const v = X.venta[id]; if (!v) return;
+  editing = id; editFrom = from; cart = {};
+  (v.items || []).forEach((i, n) => { const k = cart[i.pid] ? i.pid + '_' + n : (i.pid || 'x' + n); cart[k] = { pid: i.pid, nombre: i.nombre, precio: i.precio, cant: i.cant }; });
+  client = v.clienteId ? { id: v.clienteId } : null;
+  seller = v.vendedorId;
+  $('#vFecha').value = v.fecha; $('#vNota').value = v.nota || ''; $('#cq').value = ''; $('#newCli').hidden = true;
+  location.hash = '#vender';
+  render(); scrollTo({ top: 0 });
 }
 
 /* ---------- Cobrar ---------- */
@@ -270,17 +342,69 @@ function payFormHtml(max) {
 }
 function pendingByClient() {
   const g = {};
-  D.ventas.filter(v => X.saldo[v.id] > 0).forEach(v => (g[v.clienteId] ||= []).push(v));
+  D.ventas.filter(v => isSale(v) && X.saldo[v.id] > 0).forEach(v => (g[v.clienteId] ||= []).push(v));
   return Object.entries(g).map(([cid, vs]) => ({ cid, vs: vs.sort((a, b) => a.fecha.localeCompare(b.fecha)), debe: vs.reduce((a, v) => a + X.saldo[v.id], 0) }))
     .sort((a, b) => a.vs[0].fecha.localeCompare(b.vs[0].fecha));
 }
-function waLink(c, debe) {
+const numFmt = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 });
+function fillMsg(tpl, c, x) {
+  const persona = String(c && c.nombre || '').trim().split(/\s+/)[0] || '';
+  return String(tpl).replace(/\[(persona|nombre)\]/gi, persona).replace(/\[valor\]/gi, numFmt.format(Math.round(x.valor || 0)))
+    .replace(/\[detalle\]/gi, x.detalle || '').replace(/\[fecha\]/gi, x.fecha || '');
+}
+const tplCobro = () => (D.config.msgCobro || '').trim() || MSG_COBRO;
+const tplPedido = () => (D.config.msgPedido || '').trim() || MSG_PEDIDO;
+/** Botón de WhatsApp. tipo: 'cobro' | 'pedido' | '' (solo abre el chat). */
+function waLink(c, tipo, x) {
   const d = digits(c && c.telefono);
   if (d.length !== 10) return '';
-  const msg = `Hola ${c.nombre.split(' ')[0]}, te escribo para recordarte el saldo pendiente de ${money(debe)}. ¡Muchas gracias!`;
+  const msg = tipo === 'cobro' ? fillMsg(tplCobro(), c, x) : tipo === 'pedido' ? fillMsg(tplPedido(), c, x) : `¡Hola ${String(c.nombre).split(' ')[0]}!`;
   return `<a class="link" href="https://wa.me/57${d}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp</a>`;
 }
+function sumItems(vs) {
+  const o = {};
+  vs.forEach(v => (v.items || []).forEach(i => o[i.nombre] = (o[i.nombre] || 0) + i.cant));
+  return Object.entries(o).sort((a, b) => b[1] - a[1]);
+}
+function whenLabel(f) {
+  const d = daysBetween(today(), f);
+  return d < 0 ? `Atrasado ${plural(-d, 'día', 'días')}` : d === 0 ? 'Hoy' : d === 1 ? 'Mañana' : longDay(f);
+}
+function renderPedidos() {
+  const L = X.ped, t = today(), m = addDays(t, 1), w = addDays(t, 6);
+  const resumen = vs => sumItems(vs).map(([n, q]) => `${q} ${esc(n)}`).join(' · ');
+  const semana = L.filter(v => v.fecha <= w);
+  $('#pedSum').innerHTML = semana.length ? `<div class="prod"><div class="lab" style="margin:0">Próximos 7 días (incluye atrasados) · ${plural(semana.length, 'pedido', 'pedidos')}</div><b>${resumen(semana)}</b></div>` : '';
+  const dias = [];
+  const late = L.filter(v => v.fecha < t);
+  if (late.length) dias.push({ cls: 'late', t: 'Atrasados', vs: late });
+  [...new Set(L.filter(v => v.fecha >= t).map(v => v.fecha))].sort().forEach(f => {
+    const nom = longDay(f), cap = nom.charAt(0).toUpperCase() + nom.slice(1);
+    dias.push({ cls: '', t: f === t ? 'Hoy · ' + nom : f === m ? 'Mañana · ' + nom : cap, vs: L.filter(v => v.fecha === f), late: false });
+  });
+  $('#pedList').innerHTML = L.length ? dias.map(g => `<div class="dayhead ${g.cls}"><h3>${esc(g.t)}</h3><div><b>${resumen(g.vs)}</b><span class="muted sm"> · ${plural(g.vs.length, 'pedido', 'pedidos')}</span></div></div>` +
+    g.vs.map(v => {
+      const c = X.cli[v.clienteId], saldo = X.saldo[v.id], ab = X.pagado[v.id];
+      return `<div class="debtor"><div class="dh"><div><b>${esc(cliName(v.clienteId))}</b><div class="muted sm">${g.cls === 'late' ? esc(whenLabel(v.fecha)) + ' · ' + esc(shortDay(v.fecha)) + ' · ' : ''}vende ${esc(perName(v.vendedorId))}${v.pend ? ' · por enviar' : ''}</div></div><div class="amt" style="color:var(--ink)">${money(v.total)}</div></div>
+        <div style="margin-top:8px;font-weight:700">${esc(v.detalle)}</div>${v.nota ? `<div class="muted sm">${esc(v.nota)}</div>` : ''}
+        <div class="sm" style="margin-top:4px">${ab ? `Anticipo ${money(ab)} · ` : ''}${saldo ? `<b style="color:var(--coral)">Falta ${money(saldo)}</b>` : '<span class="badge ok">Pagado</span>'}</div>
+        ${delivForm === v.id ? `<form class="payf" data-form="deliv" data-id="${esc(v.id)}" style="margin-top:10px"><label>Fecha de entrega<input type="date" name="fecha" value="${t}" max="${t}"></label>
+          ${saldo ? `<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="pago" checked style="width:22px;height:22px"> Pagó lo que faltaba (${money(saldo)})</label>
+          <div class="chips">${PAYS.map(x => `<button type="button" class="chip${x === metodo ? ' on' : ''}" data-pm="${x}">${x}</button>`).join('')}</div>` : ''}
+          <div class="acts" style="margin:0"><button class="btn dark" type="submit">Confirmar entrega</button><button class="btn" type="button" data-act="delivClose">Cancelar</button></div></form>`
+        : `<div class="acts"><button class="btn dark sm" data-act="delivOpen" data-id="${esc(v.id)}">Entregado</button><button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Cancelar pedido</button>${waLink(c, 'pedido', { valor: saldo, detalle: v.detalle, fecha: longDay(v.fecha) })}</div>`}
+      </div>`;
+    }).join('')).join('') : '<div class="empty">No hay pedidos por entregar.</div>';
+}
 function renderCobrar() {
+  const tab = pendTab || (X.ped.length ? 'entregar' : 'cobrar');
+  for (const b of $$('#pendTabs [data-pt]')) {
+    b.classList.toggle('on', b.dataset.pt === tab);
+    const n = b.dataset.pt === 'entregar' ? X.ped.length : pendingByClient().length;
+    b.textContent = (b.dataset.pt === 'entregar' ? 'Por entregar' : 'Por cobrar') + (n ? ` (${n})` : '');
+  }
+  $('#pPed').hidden = tab !== 'entregar'; $('#pDue').hidden = tab !== 'cobrar';
+  renderPedidos();
   const G = pendingByClient(), tot = G.reduce((a, g) => a + g.debe, 0);
   $('#dueSum').innerHTML = G.length ? `<div class="kpis" style="margin-top:0"><div class="kpi main"><span>Les deben en total</span><b>${money(tot)}</b></div><div class="kpi"><span>Clientes con saldo</span><b>${G.length}</b></div></div>` : '';
   $('#dueList').innerHTML = G.length ? G.map(g => {
@@ -289,7 +413,7 @@ function renderCobrar() {
       ${g.vs.map(v => `<div class="dv"><div><b>${esc(shortDay(v.fecha))}</b> · ${esc(v.detalle)}<div class="muted sm">Total ${money(v.total)}${X.pagado[v.id] ? ' · abonó ' + money(X.pagado[v.id]) : ''} · vendió ${esc(perName(v.vendedorId))}</div></div>
         <div style="text-align:end"><b>${money(X.saldo[v.id])}</b><br><button class="link" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Cobrar</button></div></div>
         ${payForm && payForm.scope === 'v' && payForm.id === v.id ? payFormHtml(X.saldo[v.id]) : ''}`).join('')}
-      <div class="acts">${g.vs.length > 1 ? `<button class="btn dark sm" data-act="payOpen" data-scope="c" data-id="${esc(g.cid)}">Registrar pago general</button>` : ''}${waLink(c, g.debe)}</div>
+      <div class="acts">${g.vs.length > 1 ? `<button class="btn dark sm" data-act="payOpen" data-scope="c" data-id="${esc(g.cid)}">Registrar pago general</button>` : ''}${waLink(c, 'cobro', { valor: g.debe, detalle: g.vs.map(v => v.detalle).join('; '), fecha: shortDay(g.vs[0].fecha) })}</div>
       ${payForm && payForm.scope === 'c' && payForm.id === g.cid ? '<p class="muted sm">El pago se aplica primero a las deudas más antiguas.</p>' + payFormHtml(g.debe) : ''}</div>`;
   }).join('') : '<div class="empty">Nadie les debe nada. ¡Todo cobrado!</div>';
 }
@@ -321,7 +445,7 @@ function renderVentas() {
   sel.value = fSeller;
   for (const b of $$('#fEstado button')) b.classList.toggle('on', b.dataset.e === fEstado);
   const bySel = v => !fSeller || v.vendedorId === fSeller;
-  const S = D.ventas.filter(v => inR(v.fecha, P.pv) && bySel(v));
+  const S = D.ventas.filter(v => isSale(v) && inR(v.fecha, P.pv) && bySel(v));
   const pays = D.pagos.filter(p => inR(p.fecha, P.pv) && X.venta[p.ventaId] && bySel(X.venta[p.ventaId]));
   let tot = 0, u = 0, cost = 0, hasCost = false;
   const bp = {}, bs = {}, bc = {}, bm = {};
@@ -337,7 +461,7 @@ function renderVentas() {
   }
   pays.forEach(p => bm[p.metodo || 'Otro'] = (bm[p.metodo || 'Otro'] || 0) + p.monto);
   const cobr = pays.reduce((a, p) => a + p.monto, 0);
-  const deben = D.ventas.filter(bySel).reduce((a, v) => a + X.saldo[v.id], 0);
+  const deben = D.ventas.filter(v => isSale(v) && bySel(v)).reduce((a, v) => a + X.saldo[v.id], 0);
   $('#vKpis').innerHTML = `<div class="kpi main"><span>Vendido</span><b>${money(tot)}</b></div>
     <div class="kpi"><span>Cobrado</span><b>${money(cobr)}</b></div>
     <div class="kpi"><span>Les deben (total)</span><b>${money(deben)}</b></div>
@@ -355,7 +479,7 @@ function renderVentas() {
   const [a, b0] = range(P.pv), b = P.pv === 'todo' ? today() : b0;
   let n = P.pv === 'todo' ? 30 : daysBetween(a, b) + 1; n = Math.max(7, Math.min(31, n));
   const days = [...Array(n)].map((_, i) => addDays(b, i - n + 1)), byDay = {};
-  D.ventas.filter(bySel).forEach(v => byDay[v.fecha] = (byDay[v.fecha] || 0) + v.total);
+  D.ventas.filter(v => isSale(v) && bySel(v)).forEach(v => byDay[v.fecha] = (byDay[v.fecha] || 0) + v.total);
   const dm = Math.max(1, ...days.map(d => byDay[d] || 0)), t = today(), step = n > 14 ? Math.ceil(n / 8) : 1;
   $('#chartT').textContent = `Ventas por día · últimos ${n} días`;
   $('#bars').innerHTML = days.map(d => `<div class="${d === t ? 't' : ''}" data-d="${d}"><i style="height:${(byDay[d] || 0) / dm * 100}%"></i></div>`).join('');
@@ -376,11 +500,11 @@ function saleRow(v) {
   const open = openSale === v.id;
   return `<button class="rowb" data-act="saleOpen" data-id="${esc(v.id)}" aria-expanded="${open}"><span class="t1">${esc(cliName(v.clienteId))}</span><span class="am">${money(v.total)}</span>
     <span class="t2">${esc(v.detalle)} · ${esc(perName(v.vendedorId))}</span><span style="text-align:end">${badge}</span></button>` +
-    (open ? `<div class="detail">${v.nota ? `<div class="sm"><b>Nota:</b> ${esc(v.nota)}</div>` : ''}
+    (open ? `<div class="detail">${v.fechaPedido ? `<div class="sm">Fue pedido el ${esc(shortDay(v.fechaPedido))} y se entregó el ${esc(shortDay(v.fecha))}.</div>` : ''}${v.nota ? `<div class="sm"><b>Nota:</b> ${esc(v.nota)}</div>` : ''}
       <div class="lab" style="margin:0">Pagos</div>
       ${ps.length ? ps.map(p => `<div class="pl"><span>${esc(shortDay(p.fecha))} · ${esc(p.metodo || '')}${p.pend ? ' · por enviar' : ''}</span><span><b>${money(p.monto)}</b> <button class="link" data-act="delPay" data-id="${esc(p.id)}">Quitar</button></span></div>`).join('') : '<div class="muted sm">Aún no ha pagado nada.</div>'}
       ${payForm && payForm.scope === 'v' && payForm.id === v.id ? payFormHtml(saldo) : ''}
-      <div class="acts" style="margin:0">${saldo > 0 ? `<button class="btn dark sm" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Registrar pago</button>` : ''}<button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Borrar venta</button></div></div>` : '');
+      <div class="acts" style="margin:0">${saldo > 0 ? `<button class="btn dark sm" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Registrar pago</button>` : ''}<button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Borrar venta</button>${v.fechaPedido ? `<button class="link" data-act="toPedido" data-id="${esc(v.id)}">Volver a pedido</button>` : ''}</div></div>` : '');
 }
 
 /* ---------- Dinero ---------- */
@@ -427,7 +551,7 @@ function renderMas() {
 function renderClientes() {
   const q = normal($('#clq').value), qd = $('#clq').value.replace(/\D/g, '');
   const stats = {};
-  D.ventas.forEach(v => { const s = (stats[v.clienteId] ||= { a: 0, d: 0, k: 0 }); s.a += v.total; s.d += X.saldo[v.id]; s.k++; });
+  D.ventas.forEach(v => { const s = (stats[v.clienteId] ||= { a: 0, d: 0, k: 0 }); s.a += v.total; if (isSale(v)) s.d += X.saldo[v.id]; s.k++; });
   const L = D.clientes.filter(c => !q || normal(c.nombre).includes(q) || (qd.length >= 3 && digits(c.telefono).includes(qd))).sort((a, b) => a.nombre.localeCompare(b.nombre));
   $('#cList').innerHTML = L.length ? L.map(c => {
     const s = stats[c.id] || { a: 0, d: 0, k: 0 }, open = openCli === c.id;
@@ -436,8 +560,8 @@ function renderClientes() {
       <span class="t2">${esc(c.telefono || 'Sin teléfono')} · ${plural(s.k, 'compra', 'compras')} · ${money(s.a)}</span><span></span></button>` +
       (open ? `<form class="detail" data-form="cliEdit" data-id="${esc(c.id)}"><div class="row2"><label>Nombre<input name="nombre" value="${esc(c.nombre)}" maxlength="60"></label><label>Teléfono<input name="telefono" inputmode="tel" value="${esc(c.telefono)}" maxlength="30"></label></div>
         <label>Nota<input name="nota" value="${esc(c.nota)}" maxlength="140"></label>
-        <div class="acts" style="margin:0"><button class="btn dark sm" type="submit">Guardar cambios</button>${s.k ? '' : `<button class="btn red sm" type="button" data-act="delCli" data-id="${esc(c.id)}">Eliminar</button>`}${waLink(c, s.d)}</div>
-        ${hist.length ? '<div class="lab" style="margin:6px 0 0">Últimas compras</div>' + hist.map(v => `<div class="pl sm"><span>${esc(shortDay(v.fecha))} · ${esc(v.detalle)}</span><b>${money(v.total)}${X.saldo[v.id] ? ' · debe ' + money(X.saldo[v.id]) : ''}</b></div>`).join('') : ''}</form>` : '');
+        <div class="acts" style="margin:0"><button class="btn dark sm" type="submit">Guardar cambios</button>${s.k ? '' : `<button class="btn red sm" type="button" data-act="delCli" data-id="${esc(c.id)}">Eliminar</button>`}${s.d ? waLink(c, 'cobro', { valor: s.d, detalle: D.ventas.filter(v => isSale(v) && v.clienteId === c.id && X.saldo[v.id]).map(v => v.detalle).join('; ') }) : waLink(c, '', {})}</div>
+        ${hist.length ? '<div class="lab" style="margin:6px 0 0">Últimas compras</div>' + hist.map(v => `<div class="pl sm"><span>${esc(shortDay(v.fecha))}${v.estado === 'pedido' ? ' (pedido)' : ''} · ${esc(v.detalle)}</span><b>${money(v.total)}${X.saldo[v.id] ? ' · debe ' + money(X.saldo[v.id]) : ''}</b></div>`).join('') : ''}</form>` : '');
   }).join('') : `<div class="empty">${D.clientes.length ? 'Ningún cliente coincide.' : 'Aún no hay clientes. Se crean aquí o al registrar una venta.'}</div>`;
 }
 function renderProductos() {
@@ -463,9 +587,17 @@ function renderPersonas() {
       <div><button class="btn dark sm" type="submit">Guardar</button></div>` : ''}</form>`;
   }).join('');
 }
+function previewMsgs() {
+  const ej = { nombre: 'Laura Gómez' };
+  $('#msCv').textContent = fillMsg($('#msC').value || MSG_COBRO, ej, { valor: 15000, detalle: '2× Pastel de pollo, 1× Pastel mixto', fecha: shortDay(today()) });
+  $('#msPv').textContent = fillMsg($('#msP').value || MSG_PEDIDO, ej, { valor: 7500, detalle: '3× Pastel de pollo', fecha: longDay(addDays(today(), 1)) });
+}
 function renderAjustes() {
   const f = $('#cfgF');
   if (!f.contains(document.activeElement)) { $('#cfM').value = D.config.meta || ''; $('#cfF').value = D.config.fechaBoda || ''; }
+  const mf = $('#msgF');
+  if (!mf.contains(document.activeElement)) { $('#msC').value = tplCobro(); $('#msP').value = tplPedido(); }
+  previewMsgs();
   const l = $('#sheetLink');
   if (/^https:\/\//.test(D.hoja || '')) { l.href = D.hoja; l.hidden = false; } else l.hidden = true;
   $('#qInfo').textContent = Q.length ? `${plural(Q.length, 'cambio guardado', 'cambios guardados')} en este celular, esperando internet para enviarse.` : 'Todo está enviado a tu hoja.' + (lastOk ? ` Última sincronización: ${new Date(lastOk).toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' })}.` : '');
@@ -486,12 +618,16 @@ document.addEventListener('click', e => {
   const tb = t.closest('#movTipo [data-t]'); if (tb) { movTipo = tb.dataset.t; renderDinero(); return; }
   const mt = t.closest('#masTabs [data-t]'); if (mt) { masTab = mt.dataset.t; renderMas(); return; }
   const es = t.closest('#fEstado [data-e]'); if (es) { fEstado = es.dataset.e; renderVentas(); return; }
+  const tp = t.closest('#tipoRow [data-tipo]'); if (tp) { tipo = tp.dataset.tipo; $('#vFecha').value = today(); renderVender(); return; }
+  const pt = t.closest('#pendTabs [data-pt]'); if (pt) { pendTab = pt.dataset.pt; renderCobrar(); return; }
+  const lq = t.closest('[data-lq]');
+  if (lq) { const c = cart[lq.dataset.k]; if (c) { c.cant = Math.max(0, c.cant + +lq.dataset.lq); if (!c.cant) delete cart[lq.dataset.k]; } renderVender(); return; }
   const bar = t.closest('#bars [data-d]');
-  if (bar) { const d = bar.dataset.d, S = D.ventas.filter(v => v.fecha === d && (!fSeller || v.vendedorId === fSeller)); $('#barCap').textContent = `${longDay(d)}: ${money(S.reduce((a, v) => a + v.total, 0))} · ${plural(S.length, 'venta', 'ventas')}`; return; }
+  if (bar) { const d = bar.dataset.d, S = D.ventas.filter(v => isSale(v) && v.fecha === d && (!fSeller || v.vendedorId === fSeller)); $('#barCap').textContent = `${longDay(d)}: ${money(S.reduce((a, v) => a + v.total, 0))} · ${plural(S.length, 'venta', 'ventas')}`; return; }
   const tile = t.closest('.tile');
   if (tile) {
     const p = D.productos.find(x => x.id === tile.dataset.pid); if (!p) return;
-    const c = cart[p.id] || { cant: 0, precio: p.precio };
+    const c = cart[p.id] || { pid: p.id, nombre: p.nombre, cant: 0, precio: p.precio };
     if (t.closest('.minus')) c.cant = Math.max(0, c.cant - 1); else c.cant++;
     if (c.cant) cart[p.id] = c; else delete cart[p.id];
     renderVender(); return;
@@ -511,6 +647,11 @@ document.addEventListener('click', e => {
   }
   else if (act === 'payOpen') { payForm = { scope: a.dataset.scope, id }; render(); const f = $('form[data-form=pay] input[name=monto]'); if (f) f.focus(); }
   else if (act === 'payClose') { payForm = null; render(); }
+  else if (act === 'edit') startEdit(id, location.hash.slice(1) || 'ventas');
+  else if (act === 'editCancel') { const back = editFrom; resetVender(); render(); location.hash = '#' + back; }
+  else if (act === 'delivOpen') { delivForm = id; renderCobrar(); }
+  else if (act === 'delivClose') { delivForm = null; renderCobrar(); }
+  else if (act === 'toPedido') { if (twoStep('¿Volver a pedido?')) { openSale = null; queue('entregar', { id, estado: 'pedido' }); toast('Volvió a Pendientes › Por entregar'); } }
   else if (act === 'saleOpen') { openSale = openSale === id ? null : id; payForm = null; renderVentas(); }
   else if (act === 'delPay') { if (twoStep('¿Seguro?')) { queue('borrarPago', { id }); toast('Pago quitado'); } }
   else if (act === 'delSale') { if (twoStep('¿Seguro? Toca otra vez')) { openSale = null; queue('borrarVenta', { id }); toast('Venta borrada'); } }
@@ -522,6 +663,7 @@ document.addEventListener('click', e => {
   else if (act === 'pTog') { const p = D.productos.find(x => x.id === id); if (p) queue('producto', { ...p, activo: p.activo === false }); }
   else if (act === 'pDel') { if (twoStep('¿Seguro? Las ventas pasadas se conservan')) queue('borrarProducto', { id }); }
   else if (act === 'syncNow') sync();
+  else if (act === 'msgReset') { $('#' + a.dataset.k).value = a.dataset.k === 'msC' ? MSG_COBRO : MSG_PEDIDO; previewMsgs(); }
   else if (act === 'logout') { if (twoStep(Q.length ? 'Hay cambios sin enviar. ¿Salir igual?' : '¿Seguro?')) logout(); }
 });
 
@@ -533,11 +675,12 @@ document.addEventListener('input', e => {
   else if (t.dataset.price) {
     const c = cart[t.dataset.price]; if (!c) return;
     c.precio = num(t.value);
-    t.parentElement.querySelector('.st').textContent = money(c.precio * c.cant);
-    const p = D.productos.find(x => x.id === t.dataset.price), sm = t.parentElement.querySelector('.ln small');
-    if (sm) sm.textContent = c.precio !== p.precio ? 'Precio normal ' + money(p.precio) : '';
+    const line = t.closest('.line'), p = D.productos.find(x => x.id === c.pid), sm = line.querySelector('.ln small');
+    line.querySelector('.st').textContent = money(c.precio * c.cant);
+    if (sm) sm.textContent = p && c.precio !== p.precio ? 'Precio normal ' + money(p.precio) : '';
     updateTotal();
   }
+  else if (t.id === 'msC' || t.id === 'msP') previewMsgs();
   else if (t.id === 'fQ') { fQ = t.value; renderVentas(); }
   else if (t.id === 'clq') renderClientes();
   else if (t.id === 'caN' || t.id === 'caT') { const d = findDup($('#caN').value, $('#caT').value); $('#caW').textContent = d ? `Ya existe ${d.nombre}${d.telefono ? ' (' + d.telefono + ')' : ''}.` : ''; }
@@ -551,6 +694,14 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   const f = e.target, kind = f.dataset.form, el = f.elements;
   if (kind === 'pay') savePay(f);
+  else if (kind === 'deliv') {
+    const v = X.venta[f.dataset.id]; if (!v) return;
+    const fecha = el.fecha.value || today(), d = { id: v.id, fecha };
+    if (el.pago && el.pago.checked && X.saldo[v.id] > 0) d.pago = { id: newId('g'), monto: X.saldo[v.id], fecha, metodo };
+    delivForm = null; LS.set('metodo', metodo);
+    queue('entregar', d);
+    toast(`Pedido entregado${d.pago ? ' y cobrado' : ''}`);
+  }
   else if (kind === 'cliEdit') {
     const d = { id: f.dataset.id, nombre: el.nombre.value.trim(), telefono: el.telefono.value.trim(), nota: el.nota.value.trim() };
     if (!d.nombre) return toast('El nombre no puede quedar vacío');
@@ -585,6 +736,8 @@ document.addEventListener('submit', e => {
     queue('movimiento', { id: newId('m'), tipo: movTipo, monto, fecha: $('#mFecha').value || today(), descripcion: $('#mDesc').value.trim() || TIPOS[movTipo].t, personaId: movQuien || me.id });
     $('#mMonto').value = ''; $('#mDesc').value = ''; $('#mFecha').value = today();
     toast(`${TIPOS[movTipo].t} guardado · ${money(monto)}`);
+  } else if (f.id === 'msgF') {
+    queue('config', { msgCobro: $('#msC').value.trim(), msgPedido: $('#msP').value.trim() }); toast('Mensajes guardados');
   } else if (f.id === 'cfgF') {
     queue('config', { meta: num($('#cfM').value), fechaBoda: $('#cfF').value || '' }); toast('Guardado');
   }

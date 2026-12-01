@@ -89,11 +89,31 @@ a.link{text-decoration:none;display:inline-flex;align-items:center}
 .picked{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--bg);border:2px solid var(--gold);border-radius:14px;padding:8px 12px}
 .picked b{display:block}
 .ticket{background:var(--card);border:2px dashed var(--line);border-radius:18px;padding:14px;display:grid;gap:12px}
-.line{display:grid;grid-template-columns:minmax(0,1fr) 120px auto;gap:8px;align-items:center}
+.line{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--line)}
 .line .ln{font-weight:800}
 .line .ln small{display:block;color:var(--soft);font-weight:600}
-.line input{min-height:40px;padding:6px 10px;text-align:end}
-.line .st{font-weight:800;min-width:84px;text-align:end;white-space:nowrap}
+.line .st{font-weight:800;text-align:end;white-space:nowrap}
+.line .lq{display:flex;align-items:center;gap:6px}
+.line .lq button{width:40px;height:40px;border-radius:10px;border:0;background:var(--line);font-size:20px;font-weight:800}
+.line .lq span{min-width:26px;text-align:center;font-weight:800}
+.line label{display:flex;align-items:center;gap:6px;justify-content:flex-end;font-size:13px}
+.line input{min-height:40px;padding:6px 10px;text-align:end;width:110px}
+.seg button small{display:block;font-size:12px;font-weight:600;opacity:.75}
+.editbar{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--gold);color:#2b1a05;border-radius:16px;padding:10px 14px;margin-bottom:12px}
+.editbar small{display:block;font-weight:600}
+textarea{resize:vertical;line-height:1.45}
+label input,label textarea,label select{font-weight:600;color:var(--ink)}
+.msgprev{background:#e7f8dd;color:#1d2b16;border-radius:14px 14px 14px 4px;padding:10px 12px;font-size:15px}
+.msgprev .lab{color:#4b6b3c;display:block;margin-bottom:2px;font-size:12px}
+.msgprev div{white-space:pre-wrap;overflow-wrap:anywhere}
+.editbar>div{flex:1}.editbar .btn{flex:none;background:#fff;color:#2b1a05;border-color:#fff}
+.prod{background:var(--card);border-radius:16px;padding:12px 14px;margin-bottom:12px}
+.prod b{font:800 18px "Baloo 2",sans-serif}
+.dayhead{position:sticky;top:0;z-index:2;background:var(--bg);margin:18px 0 8px;padding:8px 0 8px 12px;border-left:5px solid var(--gold)}
+@media(min-width:800px){.dayhead{top:49px}}
+.dayhead h3{margin:0 0 2px;font-size:20px}
+.dayhead b{font-size:16px}
+.dayhead.late{border-left-color:var(--coral)}.dayhead.late h3{color:var(--coral)}
 .total{display:flex;align-items:baseline;justify-content:space-between;gap:10px;border-top:2px solid var(--line);padding-top:10px}
 .total b{font:800 clamp(32px,8vw,44px)/1 "Baloo 2",sans-serif;white-space:nowrap}
 /* listas */
@@ -169,7 +189,7 @@ a.link{text-decoration:none;display:inline-flex;align-items:center}
 <div id="app" hidden>
 <nav id="nav">
   <a href="#vender" data-v="vender"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Vender</a>
-  <a href="#cobrar" data-v="cobrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>Cobrar<em id="dueN" hidden></em></a>
+  <a href="#cobrar" data-v="cobrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>Pendientes<em id="dueN" hidden></em></a>
   <a href="#ventas" data-v="ventas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>Ventas</a>
   <a href="#dinero" data-v="dinero"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="9" cy="13" r="6"/><circle cx="15" cy="13" r="6"/></svg>Dinero</a>
   <a href="#mas" data-v="mas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>Más</a>
@@ -177,6 +197,8 @@ a.link{text-decoration:none;display:inline-flex;align-items:center}
 <main>
   <!-- VENDER -->
   <section id="vender">
+    <div class="editbar" id="editBar" hidden><div><b id="editT">Editando</b><small id="editS"></small></div><button class="btn sm" data-act="editCancel">Cancelar</button></div>
+    <div class="seg" id="tipoRow" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:12px"><button data-tipo="venta">Venta<small>se entrega ya</small></button><button data-tipo="pedido">Pedido<small>se entrega después</small></button></div>
     <div class="card"><div class="lab">¿Quién vende?</div><div class="chips" id="vSellers"></div></div>
     <div class="card">
       <div class="lab">Cliente</div>
@@ -197,11 +219,13 @@ a.link{text-decoration:none;display:inline-flex;align-items:center}
     <div class="ticket" id="ticket">
       <div id="lines" class="stack"></div>
       <div class="total"><span class="muted" id="tUnits">Toca un producto para agregarlo</span><b id="tTotal">$0</b></div>
+      <div id="pagoBlock" class="stack">
       <div><div class="lab">Pago</div>
         <div class="seg" id="modes"><button data-m="todo">Pagó todo</button><button data-m="abono">Abonó</button><button data-m="debe">Queda debiendo</button></div></div>
-      <label id="abonoRow" hidden>¿Cuánto abonó?<input id="abono" inputmode="numeric" placeholder="0"></label>
+      <label id="abonoRow" hidden><span id="abonoL">¿Cuánto abonó?</span><input id="abono" inputmode="numeric" placeholder="0"></label>
       <div id="metodoRow"><div class="lab">¿Cómo pagó?</div><div class="chips" id="metodos"></div></div>
-      <div class="row2"><label>Fecha de la venta<input type="date" id="vFecha"></label><label>Nota (opcional)<input id="vNota" maxlength="140" placeholder="Ej: domicilio"></label></div>
+      </div>
+      <div class="row2"><label><span id="vFechaL">Fecha de la venta</span><input type="date" id="vFecha"></label><label>Nota (opcional)<input id="vNota" maxlength="140" placeholder="Ej: domicilio"></label></div>
       <div id="vWarn" class="warn"></div>
       <button class="big" id="vSave" disabled>Registrar venta</button>
     </div>
@@ -209,9 +233,10 @@ a.link{text-decoration:none;display:inline-flex;align-items:center}
 
   <!-- COBRAR -->
   <section id="cobrar">
-    <h2>Por cobrar</h2>
-    <div id="dueSum"></div>
-    <div id="dueList"></div>
+    <h2>Pendientes</h2>
+    <div class="seg" id="pendTabs" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:12px"><button data-pt="entregar">Por entregar</button><button data-pt="cobrar">Por cobrar</button></div>
+    <div id="pPed"><div id="pedSum"></div><div id="pedList"></div></div>
+    <div id="pDue"><div id="dueSum"></div><div id="dueList"></div></div>
   </section>
 
   <!-- VENTAS -->
@@ -294,6 +319,17 @@ a.link{text-decoration:none;display:inline-flex;align-items:center}
         <h3 style="margin:0">La boda</h3>
         <div class="row2"><label>Meta de ahorro<input id="cfM" inputmode="numeric" placeholder="Ej: 20000000"></label><label>Fecha de la boda<input type="date" id="cfF"></label></div>
         <button class="btn dark" type="submit">Guardar</button>
+      </form>
+      <form id="msgF" class="card stack">
+        <h3 style="margin:0">Mensajes de WhatsApp</h3>
+        <p class="muted sm" style="margin:0">La app cambia estas palabras por los datos de cada cliente: <b>[persona]</b> (su primer nombre), <b>[valor]</b> (lo que debe o lo que falta), <b>[detalle]</b> (los productos) y <b>[fecha]</b>.</p>
+        <label>Para cobrar<textarea id="msC" rows="10" maxlength="1500"></textarea></label>
+        <div class="msgprev"><span class="lab">Así se verá</span><div id="msCv"></div></div>
+        <button class="link" type="button" data-act="msgReset" data-k="msC" style="justify-self:start">Restaurar mensaje original</button>
+        <label>Cuando un pedido está listo<textarea id="msP" rows="6" maxlength="1500"></textarea></label>
+        <div class="msgprev"><span class="lab">Así se verá</span><div id="msPv"></div></div>
+        <button class="link" type="button" data-act="msgReset" data-k="msP" style="justify-self:start">Restaurar mensaje original</button>
+        <button class="btn dark" type="submit">Guardar mensajes</button>
       </form>
       <div class="card stack">
         <h3 style="margin:0">Datos</h3>
