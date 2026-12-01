@@ -53,6 +53,7 @@ let X = {};
 let cart = {}, seller = LS.get('seller', ''), client = null, modo = 'todo', metodo = LS.get('metodo', 'Efectivo');
 let P = { pv: 'mes', pm: 'mes' }, fSeller = '', fEstado = 'todas', fQ = '', openSale = null, payForm = null, masTab = 'clientes', openCli = null;
 let movTipo = 'compra', movQuien = '', toastT = null, undoFn = null, syncing = false, lastOk = 0;
+let autoDay = today();
 let tipo = 'venta', editing = null, editFrom = 'ventas', pendTab = '', delivForm = null;
 
 /* ================= servidor ================= */
@@ -266,6 +267,9 @@ function updateTotal() {
   else if (ev && u && !client && t > X.pagado[ev.id]) w = 'Para dejar saldo pendiente, elige el cliente.';
   else if (!ev && u && modo !== 'todo' && !client) w = 'Para dejar saldo pendiente, elige o crea el cliente.';
   else if (!ev && u && modo === 'abono' && (!ab || ab >= t)) w = ab >= t && t ? 'El valor es igual o mayor al total: usa "Pagó todo".' : 'Escribe cuánto pagó.';
+  const fv = $('#vFecha').value, otro = fv && fv !== today() && !esPedido;
+  $('#vFechaW').hidden = !otro;
+  if (otro) $('#vFechaWt').textContent = `Ojo: la fecha es ${shortDay(fv)}${fv.slice(0, 4) !== today().slice(0, 4) ? ' de ' + fv.slice(0, 4) : ''}, no hoy.`;
   $('#vWarn').textContent = w;
   $('#vSave').disabled = !u || !!w;
   const lbl = ev ? 'Guardar cambios' : esPedido ? 'Registrar pedido' : 'Registrar venta';
@@ -663,6 +667,7 @@ document.addEventListener('click', e => {
   else if (act === 'pTog') { const p = D.productos.find(x => x.id === id); if (p) queue('producto', { ...p, activo: p.activo === false }); }
   else if (act === 'pDel') { if (twoStep('¿Seguro? Las ventas pasadas se conservan')) queue('borrarProducto', { id }); }
   else if (act === 'syncNow') sync();
+  else if (act === 'usarHoy') { $('#vFecha').value = today(); updateTotal(); }
   else if (act === 'msgReset') { $('#' + a.dataset.k).value = a.dataset.k === 'msC' ? MSG_COBRO : MSG_PEDIDO; previewMsgs(); }
   else if (act === 'logout') { if (twoStep(Q.length ? 'Hay cambios sin enviar. ¿Salir igual?' : '¿Seguro?')) logout(); }
 });
@@ -671,7 +676,7 @@ document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'cq') renderCres();
   else if (t.id === 'ncN' || t.id === 'ncT') checkNewCli();
-  else if (t.id === 'abono') updateTotal();
+  else if (t.id === 'abono' || t.id === 'vFecha') updateTotal();
   else if (t.dataset.price) {
     const c = cart[t.dataset.price]; if (!c) return;
     c.precio = num(t.value);
@@ -762,8 +767,16 @@ function route() {
 addEventListener('hashchange', route);
 
 /* ================= entrada ================= */
+function newDay() {
+  const t = today();
+  if (t === autoDay) return;
+  for (const id of ['#vFecha', '#mFecha']) if (!$(id).value || $(id).value === autoDay) $(id).value = t;
+  autoDay = t;
+  render();
+}
 function showApp() {
   $('#login').hidden = true; $('#app').hidden = false;
+  $('#vFecha').value = today(); $('#mFecha').value = today();
   if (D) Q.forEach(applyLocal);
   route(); render();
 }
@@ -825,9 +838,10 @@ async function login(p) {
 }
 
 addEventListener('online', sync);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && pin) sync(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { newDay(); if (pin) sync(); } });
 setInterval(() => {
   if (document.visibilityState !== 'visible' || !pin) return;
+  newDay();
   const a = document.activeElement;
   if (a && a.matches && a.matches('input,textarea,select') && !Q.length) return; // no interrumpir mientras escribes
   sync();

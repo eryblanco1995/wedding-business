@@ -101,6 +101,8 @@ a.link{text-decoration:none;display:inline-flex;align-items:center}
 .seg button small{display:block;font-size:12px;font-weight:600;opacity:.75}
 .editbar{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--gold);color:#2b1a05;border-radius:16px;padding:10px 14px;margin-bottom:12px}
 .editbar small{display:block;font-weight:600}
+.fechaw{display:flex;justify-content:space-between;align-items:center;gap:10px;background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);font-weight:800;font-size:14px;border-radius:12px;padding:8px 10px}
+.fechaw .btn{flex:none}
 textarea{resize:vertical;line-height:1.45}
 label input,label textarea,label select{font-weight:600;color:var(--ink)}
 .msgprev{background:#e7f8dd;color:#1d2b16;border-radius:14px 14px 14px 4px;padding:10px 12px;font-size:15px}
@@ -225,7 +227,8 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
       <label id="abonoRow" hidden><span id="abonoL">¿Cuánto abonó?</span><input id="abono" inputmode="numeric" placeholder="0"></label>
       <div id="metodoRow"><div class="lab">¿Cómo pagó?</div><div class="chips" id="metodos"></div></div>
       </div>
-      <div class="row2"><label><span id="vFechaL">Fecha de la venta</span><input type="date" id="vFecha"></label><label>Nota (opcional)<input id="vNota" maxlength="140" placeholder="Ej: domicilio"></label></div>
+      <div class="row2"><label><span id="vFechaL">Fecha de la venta</span><input type="date" id="vFecha" autocomplete="off"></label><label>Nota (opcional)<input id="vNota" maxlength="140" placeholder="Ej: domicilio"></label></div>
+      <div id="vFechaW" class="fechaw" hidden><span id="vFechaWt"></span><button class="btn sm" data-act="usarHoy">Usar hoy</button></div>
       <div id="vWarn" class="warn"></div>
       <button class="big" id="vSave" disabled>Registrar venta</button>
     </div>
@@ -265,10 +268,10 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
       <div class="card eq"><h3>Balance total</h3><div id="eq"></div></div>
       <div class="card">
         <h3>Registrar movimiento</h3>
-        <form id="movF" class="stack">
+        <form id="movF" class="stack" autocomplete="off">
           <div class="seg s4" id="movTipo"><button type="button" data-t="compra">Compra negocio</button><button type="button" data-t="personal">Gasto personal</button><button type="button" data-t="boda">Pago de la boda</button><button type="button" data-t="aporte">Aporte</button></div>
           <p class="muted sm" id="movHelp" style="margin:0"></p>
-          <div class="row2"><label>Monto<input id="mMonto" inputmode="numeric" placeholder="0" required></label><label>Fecha<input type="date" id="mFecha"></label></div>
+          <div class="row2"><label>Monto<input id="mMonto" inputmode="numeric" placeholder="0" required></label><label>Fecha<input type="date" id="mFecha" autocomplete="off"></label></div>
           <label>Descripción<input id="mDesc" maxlength="140" placeholder="Ej: harina y pollo"></label>
           <div><div class="lab">¿Quién?</div><div class="chips" id="mQuien"></div></div>
           <button class="big" type="submit">Guardar movimiento</button>
