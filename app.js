@@ -5,7 +5,9 @@ const API = ((window.WB_CONFIG || {}).apiUrl || '').trim();
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 });
-const money = n => fmt.format(Math.round(+n || 0));
+const moneyV = n => fmt.format(Math.round(+n || 0));   // siempre visible (la venta que estás haciendo)
+let priv = true;                                         // modo privado: valores ocultos
+const money = n => priv ? '$ •••••' : moneyV(n);
 const TZ = 'America/Bogota';
 const dkF = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
 const today = () => dkF.format(new Date());
@@ -45,6 +47,8 @@ const MSG_PEDIDO = `¡Hola [persona]! 😊 Tu pedido de [detalle] está listo pa
 Valor pendiente: $[valor].
 
 ¡Gracias por tu compra!`;
+const EYE_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 12s3.6-7 10-7c2 0 3.7.7 5.1 1.6M22 12s-3.6 7-10 7c-2 0-3.7-.7-5.1-1.6"/><path d="M3 21 21 3"/></svg>';
 const PERIODS = [['hoy', 'Hoy'], ['7d', '7 días'], ['mes', 'Este mes'], ['mesp', 'Mes pasado'], ['todo', 'Todo']];
 
 /* ================= estado ================= */
@@ -53,7 +57,8 @@ let X = {};
 let cart = {}, seller = LS.get('seller', ''), client = null, modo = 'todo', metodo = LS.get('metodo', 'Efectivo');
 let P = { pv: 'mes', pm: 'mes' }, fSeller = '', fEstado = 'todas', fQ = '', openSale = null, payForm = null, masTab = 'clientes', openCli = null;
 let movTipo = 'compra', movQuien = '', toastT = null, undoFn = null, syncing = false, lastOk = 0;
-let autoDay = today();
+let autoDay = today(), hiddenAt = 0;
+priv = LS.get('ocultar', true);
 let tipo = 'venta', editing = null, editFrom = 'ventas', pendTab = '', delivForm = null;
 
 /* ================= servidor ================= */
@@ -191,8 +196,11 @@ const findDup = (nombre, tel, except) => {
 function render() {
   if (!D || !me) return;
   derive();
-  $('#hsave').hidden = false;
+  $('#hsave').hidden = false; $('#eye').hidden = false;
   $('#hAhorro').textContent = money(X.bal.disponible);
+  $('#eye').innerHTML = priv ? EYE_OFF : EYE_ON;
+  $('#eye').setAttribute('aria-label', priv ? 'Mostrar valores' : 'Ocultar valores');
+  document.body.classList.toggle('priv', priv);
   const nDue = new Set(D.ventas.filter(v => isSale(v) && X.saldo[v.id] > 0).map(v => v.clienteId)).size + X.ped.length;
   $('#dueN').hidden = !nDue; $('#dueN').textContent = nDue;
   if (!syncing) setNet($('#net').className === 'off' ? 'off' : 'ok');
@@ -208,7 +216,7 @@ function renderVender() {
   if (editing && !ev) editing = null;
   const esPedido = ev ? ev.estado === 'pedido' : tipo === 'pedido';
   $('#editBar').hidden = !ev;
-  if (ev) { $('#editT').textContent = `Editando ${ev.estado === 'pedido' ? 'pedido' : 'venta'} de ${cliName(ev.clienteId)}`; $('#editS').textContent = `Pagos ya registrados: ${money(X.pagado[ev.id])}. Los pagos no cambian aquí.`; }
+  if (ev) { $('#editT').textContent = `Editando ${ev.estado === 'pedido' ? 'pedido' : 'venta'} de ${cliName(ev.clienteId)}`; $('#editS').textContent = `Pagos ya registrados: ${moneyV(X.pagado[ev.id])}. Los pagos no cambian aquí.`; }
   $('#tipoRow').hidden = !!ev;
   for (const b of $$('#tipoRow [data-tipo]')) b.classList.toggle('on', b.dataset.tipo === tipo);
   $('#pagoBlock').hidden = !!ev;
@@ -235,13 +243,13 @@ function renderVender() {
     : sinPrecio.length ? `<div class="card warn">Falta el precio de: ${sinPrecio.map(p => esc(p.nombre)).join(', ')}. <a class="link" href="#mas" data-goto="productos">Ponles precio</a></div>` : '';
   $('#tiles').innerHTML = act.map(p => {
     const q = cart[p.id] ? cart[p.id].cant : 0;
-    return `<div class="tile${q ? ' has' : ''}" data-pid="${esc(p.id)}"><span class="nm">${esc(p.nombre)}</span><span class="pr">${money(p.precio)}</span>
+    return `<div class="tile${q ? ' has' : ''}" data-pid="${esc(p.id)}"><span class="nm">${esc(p.nombre)}</span><span class="pr">${moneyV(p.precio)}</span>
       <div class="qty"><button class="minus" aria-label="Quitar uno" ${q ? '' : 'disabled'}>−</button><span>${q}</span><button class="plus" aria-label="Agregar uno">+</button></div></div>`;
   }).join('');
   const ord = Object.fromEntries(sortedProducts().map((p, i) => [p.id, i]));
   $('#lines').innerHTML = Object.entries(cart).sort((a, b) => (ord[a[0]] ?? 999) - (ord[b[0]] ?? 999)).map(([k, c]) => {
     const p = D.productos.find(x => x.id === c.pid);
-    return `<div class="line"><div class="ln">${esc(c.nombre)}<small>${p && c.precio !== p.precio ? 'Precio normal ' + money(p.precio) : ''}</small></div><span class="st">${money(c.precio * c.cant)}</span>
+    return `<div class="line"><div class="ln">${esc(c.nombre)}<small>${p && c.precio !== p.precio ? 'Precio normal ' + moneyV(p.precio) : ''}</small></div><span class="st">${moneyV(c.precio * c.cant)}</span>
       <div class="lq"><button data-lq="-1" data-k="${esc(k)}" aria-label="Quitar uno">−</button><span>${c.cant}</span><button data-lq="1" data-k="${esc(k)}" aria-label="Agregar uno">+</button></div>
       <label>c/u <input inputmode="numeric" aria-label="Precio por unidad de ${esc(c.nombre)}" value="${c.precio}" data-price="${esc(k)}"></label></div>`;
   }).join('');
@@ -256,14 +264,14 @@ function renderVender() {
 function cartTotal() { let t = 0, u = 0; for (const id in cart) { t += cart[id].precio * cart[id].cant; u += cart[id].cant; } return { t, u }; }
 function updateTotal() {
   const { t, u } = cartTotal();
-  $('#tTotal').textContent = money(t);
+  $('#tTotal').textContent = moneyV(t);
   $('#tUnits').textContent = u ? plural(u, 'unidad', 'unidades') : 'Toca un producto para agregarlo';
   let w = '';
   const ab = num($('#abono').value);
   const ev = editing && X.venta[editing], esPedido = ev ? ev.estado === 'pedido' : tipo === 'pedido';
   if (!seller) w = 'Agrega una persona en Más › Personas.';
   else if (u && esPedido && !client) w = 'Para un pedido, elige o crea el cliente.';
-  else if (ev && u && t < X.pagado[ev.id]) w = `Ya pagó ${money(X.pagado[ev.id])}: el total no puede quedar menor. Quita un pago desde Ventas si hace falta.`;
+  else if (ev && u && t < X.pagado[ev.id]) w = `Ya pagó ${moneyV(X.pagado[ev.id])}: el total no puede quedar menor. Quita un pago desde Ventas si hace falta.`;
   else if (ev && u && !client && t > X.pagado[ev.id]) w = 'Para dejar saldo pendiente, elige el cliente.';
   else if (!ev && u && modo !== 'todo' && !client) w = 'Para dejar saldo pendiente, elige o crea el cliente.';
   else if (!ev && u && modo === 'abono' && (!ab || ab >= t)) w = ab >= t && t ? 'El valor es igual o mayor al total: usa "Pagó todo".' : 'Escribe cuánto pagó.';
@@ -273,7 +281,7 @@ function updateTotal() {
   $('#vWarn').textContent = w;
   $('#vSave').disabled = !u || !!w;
   const lbl = ev ? 'Guardar cambios' : esPedido ? 'Registrar pedido' : 'Registrar venta';
-  $('#vSave').textContent = u ? `${lbl} · ${money(t)}` : lbl;
+  $('#vSave').textContent = u ? `${lbl} · ${moneyV(t)}` : lbl;
 }
 function renderCres() {
   const raw = $('#cq').value, q = normal(raw), qd = raw.replace(/\D/g, '');
@@ -320,7 +328,7 @@ function saveSale() {
   LS.set('metodo', metodo);
   resetVender();
   queue('venta', d);
-  toast(`${esPedido ? 'Pedido' : 'Venta'} registrad${esPedido ? 'o' : 'a'} · ${money(t)}`, () => queue('borrarVenta', { id: d.id }));
+  toast(`${esPedido ? 'Pedido' : 'Venta'} registrad${esPedido ? 'o' : 'a'} · ${moneyV(t)}`, () => queue('borrarVenta', { id: d.id }));
   scrollTo({ top: 0 });
 }
 function resetVender() {
@@ -393,7 +401,7 @@ function renderPedidos() {
         <div style="margin-top:8px;font-weight:700">${esc(v.detalle)}</div>${v.nota ? `<div class="muted sm">${esc(v.nota)}</div>` : ''}
         <div class="sm" style="margin-top:4px">${ab ? `Anticipo ${money(ab)} · ` : ''}${saldo ? `<b style="color:var(--coral)">Falta ${money(saldo)}</b>` : '<span class="badge ok">Pagado</span>'}</div>
         ${delivForm === v.id ? `<form class="payf" data-form="deliv" data-id="${esc(v.id)}" style="margin-top:10px"><label>Fecha de entrega<input type="date" name="fecha" value="${t}" max="${t}"></label>
-          ${saldo ? `<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="pago" checked style="width:22px;height:22px"> Pagó lo que faltaba (${money(saldo)})</label>
+          ${saldo ? `<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="pago" checked style="width:22px;height:22px"> Pagó lo que faltaba (${moneyV(saldo)})</label>
           <div class="chips">${PAYS.map(x => `<button type="button" class="chip${x === metodo ? ' on' : ''}" data-pm="${x}">${x}</button>`).join('')}</div>` : ''}
           <div class="acts" style="margin:0"><button class="btn dark" type="submit">Confirmar entrega</button><button class="btn" type="button" data-act="delivClose">Cancelar</button></div></form>`
         : `<div class="acts"><button class="btn dark sm" data-act="delivOpen" data-id="${esc(v.id)}">Entregado</button><button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Cancelar pedido</button>${waLink(c, 'pedido', { valor: saldo, detalle: v.detalle, fecha: longDay(v.fecha) })}</div>`}
@@ -438,7 +446,7 @@ function savePay(f) {
   LS.set('queue', Q); LS.set('metodo', metodo);
   render(); sync();
   const tot = ops.reduce((a, o) => a + o.monto, 0);
-  toast(`Pago registrado · ${money(tot)}` + (monto > 0 ? ` (sobraron ${money(monto)})` : ''));
+  toast(`Pago registrado · ${moneyV(tot)}` + (monto > 0 ? ` (sobraron ${moneyV(monto)})` : ''));
 }
 
 /* ---------- Ventas ---------- */
@@ -514,13 +522,13 @@ function saleRow(v) {
 /* ---------- Dinero ---------- */
 function renderDinero() {
   const b = X.bal, meta = +D.config.meta || 0, fb = D.config.fechaBoda;
-  const llevamos = b.disponible + b.boda, pct = meta ? Math.max(0, Math.min(1, llevamos / meta)) : 0;
+  const llevamos = b.disponible + b.boda, pct = meta && !priv ? Math.max(0, Math.min(1, llevamos / meta)) : 0;
   const C = 2 * Math.PI * 50, dias = fb ? daysBetween(today(), fb) : null;
   $('#jar').innerHTML = `<svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="50" fill="none" stroke="rgba(255,255,255,.15)" stroke-width="12"/>
       <circle cx="60" cy="60" r="50" fill="none" stroke="#e2b04a" stroke-width="12" stroke-linecap="round" stroke-dasharray="${C * pct} ${C}" opacity="${pct > 0.005 ? 1 : 0}" transform="rotate(-90 60 60)"/>
       <circle cx="51" cy="64" r="13" fill="none" stroke="#e2b04a" stroke-width="4"/><circle cx="69" cy="64" r="13" fill="none" stroke="#f6dca0" stroke-width="4"/><path d="M56 44l4-4 4 4-4 3z" fill="#fff"/></svg>
     <div><small>Ahorro disponible para la boda</small><b>${money(b.disponible)}</b>
-    <p>${meta ? `Meta ${money(meta)} · llevan ${money(llevamos)} (${Math.round(pct * 100)}%)` : 'Pon una meta de ahorro en Más › Ajustes.'}${b.boda ? `<br>Ya pagado de la boda: ${money(b.boda)}` : ''}${dias != null ? `<br>${dias > 0 ? `Faltan ${plural(dias, 'día', 'días')} para la boda` : dias === 0 ? '¡Hoy es la boda!' : 'La boda ya pasó'}` : ''}</p></div>`;
+    <p>${meta ? `Meta ${money(meta)} · llevan ${money(llevamos)} ${priv ? '' : `(${Math.round(pct * 100)}%)`}` : 'Pon una meta de ahorro en Más › Ajustes.'}${b.boda ? `<br>Ya pagado de la boda: ${money(b.boda)}` : ''}${dias != null ? `<br>${dias > 0 ? `Faltan ${plural(dias, 'día', 'días')} para la boda` : dias === 0 ? '¡Hoy es la boda!' : 'La boda ya pasó'}` : ''}</p></div>`;
   const row = (n, v, cls, sm) => `<div class="hr"><span class="n">${n}${sm ? `<br><small class="muted">${sm}</small>` : ''}</span><span class="v ${cls || ''}">${v}</span></div>`;
   $('#eq').innerHTML = row('Cobrado de ventas', '+ ' + money(b.cobrado), 'pos') + row('Aportes', '+ ' + money(b.aporte), 'pos') +
     row('Compras para el negocio', '− ' + money(b.compra), 'neg') + row('Gastos personales', '− ' + money(b.personal), 'neg') +
@@ -569,6 +577,8 @@ function renderClientes() {
   }).join('') : `<div class="empty">${D.clientes.length ? 'Ningún cliente coincide.' : 'Aún no hay clientes. Se crean aquí o al registrar una venta.'}</div>`;
 }
 function renderProductos() {
+  $('#pPriv').hidden = !priv; $('#pList').hidden = priv; $('#pAdd').hidden = priv;
+  if (priv) return;
   const L = sortedProducts();
   $('#pList').innerHTML = L.length ? L.map((p, i) => `<form class="card stack" data-form="prod" data-id="${esc(p.id)}" style="${p.activo === false ? 'opacity:.6' : ''}">
     <label>Nombre<input name="nombre" value="${esc(p.nombre)}" maxlength="60"></label>
@@ -597,6 +607,8 @@ function previewMsgs() {
   $('#msPv').textContent = fillMsg($('#msP').value || MSG_PEDIDO, ej, { valor: 7500, detalle: '3× Pastel de pollo', fecha: longDay(addDays(today(), 1)) });
 }
 function renderAjustes() {
+  $('#cfgF').hidden = priv; $('#cfgPriv').hidden = !priv;
+  $('#prefOcultar').checked = LS.get('ocultar', true);
   const f = $('#cfgF');
   if (!f.contains(document.activeElement)) { $('#cfM').value = D.config.meta || ''; $('#cfF').value = D.config.fechaBoda || ''; }
   const mf = $('#msgF');
@@ -667,6 +679,8 @@ document.addEventListener('click', e => {
   else if (act === 'pTog') { const p = D.productos.find(x => x.id === id); if (p) queue('producto', { ...p, activo: p.activo === false }); }
   else if (act === 'pDel') { if (twoStep('¿Seguro? Las ventas pasadas se conservan')) queue('borrarProducto', { id }); }
   else if (act === 'syncNow') sync();
+  else if (act === 'eye') { if (priv) openPriv(); else { priv = true; render(); } }
+  else if (act === 'privNo') closePriv();
   else if (act === 'usarHoy') { $('#vFecha').value = today(); updateTotal(); }
   else if (act === 'msgReset') { $('#' + a.dataset.k).value = a.dataset.k === 'msC' ? MSG_COBRO : MSG_PEDIDO; previewMsgs(); }
   else if (act === 'logout') { if (twoStep(Q.length ? 'Hay cambios sin enviar. ¿Salir igual?' : '¿Seguro?')) logout(); }
@@ -681,8 +695,8 @@ document.addEventListener('input', e => {
     const c = cart[t.dataset.price]; if (!c) return;
     c.precio = num(t.value);
     const line = t.closest('.line'), p = D.productos.find(x => x.id === c.pid), sm = line.querySelector('.ln small');
-    line.querySelector('.st').textContent = money(c.precio * c.cant);
-    if (sm) sm.textContent = p && c.precio !== p.precio ? 'Precio normal ' + money(p.precio) : '';
+    line.querySelector('.st').textContent = moneyV(c.precio * c.cant);
+    if (sm) sm.textContent = p && c.precio !== p.precio ? 'Precio normal ' + moneyV(p.precio) : '';
     updateTotal();
   }
   else if (t.id === 'msC' || t.id === 'msP') previewMsgs();
@@ -691,6 +705,7 @@ document.addEventListener('input', e => {
   else if (t.id === 'caN' || t.id === 'caT') { const d = findDup($('#caN').value, $('#caT').value); $('#caW').textContent = d ? `Ya existe ${d.nombre}${d.telefono ? ' (' + d.telefono + ')' : ''}.` : ''; }
 });
 document.addEventListener('change', e => {
+  if (e.target.id === 'prefOcultar') { LS.set('ocultar', e.target.checked); toast(e.target.checked ? 'Los valores se ocultarán al abrir la app' : 'Los valores se mostrarán al abrir la app'); }
   if (e.target.id === 'fSeller') { fSeller = e.target.value; renderVentas(); }
 });
 $('#vSave').addEventListener('click', saveSale);
@@ -740,7 +755,7 @@ document.addEventListener('submit', e => {
     const monto = num($('#mMonto').value); if (!monto) return toast('Escribe el monto');
     queue('movimiento', { id: newId('m'), tipo: movTipo, monto, fecha: $('#mFecha').value || today(), descripcion: $('#mDesc').value.trim() || TIPOS[movTipo].t, personaId: movQuien || me.id });
     $('#mMonto').value = ''; $('#mDesc').value = ''; $('#mFecha').value = today();
-    toast(`${TIPOS[movTipo].t} guardado · ${money(monto)}`);
+    toast(`${TIPOS[movTipo].t} guardado · ${moneyV(monto)}`);
   } else if (f.id === 'msgF') {
     queue('config', { msgCobro: $('#msC').value.trim(), msgPedido: $('#msP').value.trim() }); toast('Mensajes guardados');
   } else if (f.id === 'cfgF') {
@@ -748,6 +763,15 @@ document.addEventListener('submit', e => {
   }
 });
 
+function openPriv() {
+  $('#privBox').hidden = false; $('#privW').textContent = ''; $('#privPin').value = ''; $('#privPin').focus();
+}
+function closePriv() { $('#privBox').hidden = true; $('#privPin').blur(); }
+$('#privF').addEventListener('submit', e => {
+  e.preventDefault(); e.stopPropagation();
+  if ($('#privPin').value.trim() === String(pin)) { priv = false; closePriv(); render(); toast('Valores visibles. Toca el ojo para ocultarlos.'); }
+  else { $('#privW').textContent = 'PIN incorrecto'; $('#privPin').value = ''; }
+}, true);
 function toast(m, undo) {
   $('#tMsg').textContent = m;
   undoFn = undo || null;
@@ -762,7 +786,7 @@ function route() {
   const v = ['vender', 'cobrar', 'ventas', 'dinero', 'mas'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'vender';
   for (const s of $$('main section')) s.classList.toggle('on', s.id === v);
   for (const a of $$('nav a')) a.classList.toggle('on', a.dataset.v === v);
-  if (v === 'mas') renderMas();
+  if (v === 'mas' && D && X.saldo) renderMas();
 }
 addEventListener('hashchange', route);
 
@@ -783,7 +807,7 @@ function showApp() {
 function logout(msg) {
   pin = ''; me = null; D = null; Q = [];
   ['pin', 'me', 'data', 'queue'].forEach(LS.del);
-  $('#app').hidden = true; $('#hsave').hidden = true;
+  $('#app').hidden = true; $('#hsave').hidden = true; $('#eye').hidden = true; $('#privBox').hidden = true;
   showLogin(msg);
 }
 async function showLogin(msg) {
@@ -838,7 +862,11 @@ async function login(p) {
 }
 
 addEventListener('online', sync);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { newDay(); if (pin) sync(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { hiddenAt = Date.now(); return; }
+  if (LS.get('ocultar', true) && !priv && hiddenAt && Date.now() - hiddenAt > 60000) { priv = true; render(); }
+  newDay(); if (pin) sync();
+});
 setInterval(() => {
   if (document.visibilityState !== 'visible' || !pin) return;
   newDay();

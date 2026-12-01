@@ -30,7 +30,9 @@ button{cursor:pointer}
 [hidden]{display:none!important}
 header{background:var(--plum);color:#fbeff6;padding:calc(12px + env(safe-area-inset-top)) max(4vw,16px) 14px}
 .hrow{display:flex;align-items:center;gap:10px;max-width:1000px;margin:auto}
-header h1{font-size:22px;font-weight:800}
+header h1{font-size:clamp(18px,5vw,22px);font-weight:800;white-space:nowrap}
+.hsave small{white-space:nowrap}
+@media(max-width:400px){.hrow>svg{display:none}}
 .hsave{margin-inline-start:auto;text-align:end;line-height:1.15}
 .hsave small{font-size:12px;font-weight:700;opacity:.8;display:block}
 .hsave b{font:800 22px "Baloo 2",sans-serif;color:var(--gold);white-space:nowrap}
@@ -101,6 +103,12 @@ a.link{text-decoration:none;display:inline-flex;align-items:center}
 .seg button small{display:block;font-size:12px;font-weight:600;opacity:.75}
 .editbar{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--gold);color:#2b1a05;border-radius:16px;padding:10px 14px;margin-bottom:12px}
 .editbar small{display:block;font-weight:600}
+.eye{flex:none;width:44px;height:44px;border-radius:12px;border:0;background:rgba(255,255,255,.1);color:var(--gold);display:grid;place-items:center;padding:0}
+.eye svg{width:24px;height:24px}
+.privbox{position:fixed;inset:0;z-index:20;background:rgba(20,8,18,.55);display:grid;place-items:center;padding:20px}
+.privcard{background:var(--bg);border-radius:20px;padding:18px;width:min(340px,100%)}
+.privcard h3{margin:0 0 4px}
+.privcard input{font-size:22px;letter-spacing:6px;text-align:center}
 .fechaw{display:flex;justify-content:space-between;align-items:center;gap:10px;background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);font-weight:800;font-size:14px;border-radius:12px;padding:8px 10px}
 .fechaw .btn{flex:none}
 textarea{resize:vertical;line-height:1.45}
@@ -182,6 +190,7 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
     <svg width="40" height="30" viewBox="0 0 40 30" aria-hidden="true"><circle cx="14" cy="17" r="9.5" fill="none" stroke="#e2b04a" stroke-width="3.2"/><circle cx="26" cy="17" r="9.5" fill="none" stroke="#f6dca0" stroke-width="3.2"/><path d="M11 5l3-3 3 3-3 2z" fill="#fff"/></svg>
     <h1>Wedding Business</h1>
     <div class="hsave" id="hsave" hidden><small>Ahorro boda</small><b id="hAhorro">$0</b></div>
+    <button class="eye" id="eye" data-act="eye" aria-label="Mostrar valores" hidden></button>
   </div>
   <div id="net"><i></i><span id="netT">Cargando…</span></div>
 </header>
@@ -298,6 +307,7 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
       <div id="cList"></div>
     </div>
     <div id="mProductos">
+      <div class="empty" id="pPriv" hidden>Los precios y costos están ocultos. Toca el ojo de arriba para verlos y editarlos.</div>
       <p class="muted sm" style="margin-top:0">Cambiar un precio aplica solo a ventas nuevas: las anteriores conservan el precio con que se vendieron. El costo es opcional y sirve para calcular la ganancia.</p>
       <div id="pList"></div>
       <form id="pAdd" class="card stack" style="margin-top:12px">
@@ -318,6 +328,12 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
       </form>
     </div>
     <div id="mAjustes">
+      <div class="card stack">
+        <h3 style="margin:0">Privacidad</h3>
+        <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="prefOcultar" style="width:22px;height:22px;flex:none"> Ocultar los valores cada vez que se abre la app en este celular</label>
+        <p class="muted sm" style="margin:0">Con el ojo cerrado se ocultan el ahorro, los totales, las deudas y los costos. La venta que estás registrando siempre se ve, para poder cobrarla. Si dejas la app más de un minuto, los valores se vuelven a ocultar.</p>
+      </div>
+      <div class="empty" id="cfgPriv" hidden>La meta de ahorro está oculta. Toca el ojo de arriba para verla.</div>
       <form id="cfgF" class="card stack">
         <h3 style="margin:0">La boda</h3>
         <div class="row2"><label>Meta de ahorro<input id="cfM" inputmode="numeric" placeholder="Ej: 20000000"></label><label>Fecha de la boda<input type="date" id="cfF"></label></div>
@@ -348,6 +364,15 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
     </div>
   </section>
 </main>
+</div>
+<div id="privBox" class="privbox" hidden>
+  <form id="privF" class="privcard" autocomplete="off">
+    <h3>Ver los valores</h3>
+    <p class="muted sm" style="margin:0 0 10px">Escribe tu PIN para mostrar el ahorro, los totales y los costos.</p>
+    <input id="privPin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN" aria-label="PIN">
+    <div id="privW" class="warn" style="min-height:22px;margin-top:6px"></div>
+    <div class="acts" style="margin:0"><button class="btn dark" type="submit">Mostrar</button><button class="btn" type="button" data-act="privNo">Cancelar</button></div>
+  </form>
 </div>
 <div id="toast" role="status"><span id="tMsg"></span><button id="tBtn">Deshacer</button></div>
 <script src="config.js"></script>
