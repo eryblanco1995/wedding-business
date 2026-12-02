@@ -87,7 +87,11 @@ async function sync() {
       const batch = Q.slice(0, 25);
       const j = await call(batch.length ? 'lote' : 'datos', { ops: batch });
       Q = Q.slice(batch.length); LS.set('queue', Q);
-      (j.resultados || []).forEach(r => { if (r && r.error) toast('No se guardó: ' + r.error); });
+      (j.resultados || []).forEach(r => {
+        if (!r || !r.error) return;
+        if (/Operación desconocida/.test(r.error)) { toast('Falta actualizar Apps Script: pega el Code.gs nuevo y publica una "Nueva versión".'); if (r.op === 'qr') LS.del('qr'); }
+        else toast('No se guardó: ' + r.error);
+      });
       D = j.datos; me = j.yo; LS.set('data', D); LS.set('me', me);
       Q.forEach(applyLocal);
       lastOk = Date.now();
@@ -203,7 +207,7 @@ const findDup = (nombre, tel, except) => {
 function render() {
   if (!D || !me) return;
   derive();
-  $('#hsave').hidden = false; $('#eye').hidden = false; $('#qrBtn').hidden = false;
+  $('#hsave').hidden = false; $('#eye').hidden = false;
   $('#hAhorro').textContent = money(X.bal.disponible);
   $('#eye').innerHTML = priv ? EYE_OFF : EYE_ON;
   $('#eye').setAttribute('aria-label', priv ? 'Mostrar valores' : 'Ocultar valores');
@@ -435,7 +439,7 @@ function renderPedidos() {
           ${saldo ? `<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="pago" checked style="width:22px;height:22px"> Pagó lo que faltaba (${moneyV(saldo)})</label>
           <div class="chips">${PAYS.map(x => `<button type="button" class="chip${x === metodo ? ' on' : ''}" data-pm="${x}">${x}</button>`).join('')}</div>` : ''}
           <div class="acts" style="margin:0"><button class="btn dark" type="submit">Confirmar entrega</button><button class="btn" type="button" data-act="delivClose">Cancelar</button></div></form>`
-        : `<div class="acts"><button class="btn dark sm" data-act="delivOpen" data-id="${esc(v.id)}">Entregado</button><button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Cancelar pedido</button>${saldo ? `<button class="btn sm" data-act="qr" data-v="${saldo}" data-who="${esc(cliName(v.clienteId))}">QR</button>` : ''}${waLink(c, 'pedido', { valor: saldo, detalle: v.detalle, fecha: longDay(v.fecha) })}</div>`}
+        : `<div class="acts"><button class="btn dark sm" data-act="delivOpen" data-id="${esc(v.id)}">Entregado</button><button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Cancelar pedido</button>${waLink(c, 'pedido', { valor: saldo, detalle: v.detalle, fecha: longDay(v.fecha) })}</div>`}
       </div>`;
     }).join('')).join('') : '<div class="empty">No hay pedidos por entregar.</div>';
 }
@@ -456,7 +460,7 @@ function renderCobrar() {
       ${g.vs.map(v => `<div class="dv"><div><b>${esc(shortDay(v.fecha))}</b> · ${esc(v.detalle)}<div class="muted sm">Total ${money(v.total)}${X.pagado[v.id] ? ' · abonó ' + money(X.pagado[v.id]) : ''} · vendió ${esc(perName(v.vendedorId))}</div></div>
         <div style="text-align:end"><b>${money(X.saldo[v.id])}</b><br><button class="link" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Cobrar</button></div></div>
         ${payForm && payForm.scope === 'v' && payForm.id === v.id ? payFormHtml(X.saldo[v.id]) : ''}`).join('')}
-      <div class="acts">${g.vs.length > 1 ? `<button class="btn dark sm" data-act="payOpen" data-scope="c" data-id="${esc(g.cid)}">Registrar pago general</button>` : ''}<button class="btn sm" data-act="qr" data-v="${g.debe}" data-who="${esc(cliName(g.cid))}">QR para pagar</button>${waLink(c, 'cobro', { valor: g.debe, detalle: g.vs.map(v => v.detalle).join('; '), fecha: shortDay(g.vs[0].fecha) })}</div>
+      <div class="acts">${g.vs.length > 1 ? `<button class="btn dark sm" data-act="payOpen" data-scope="c" data-id="${esc(g.cid)}">Registrar pago general</button>` : ''}${waLink(c, 'cobro', { valor: g.debe, detalle: g.vs.map(v => v.detalle).join('; '), fecha: shortDay(g.vs[0].fecha) })}</div>
       ${payForm && payForm.scope === 'c' && payForm.id === g.cid ? '<p class="muted sm">El pago se aplica primero a las deudas más antiguas.</p>' + payFormHtml(g.debe) : ''}</div>`;
   }).join('') : '<div class="empty">Nadie les debe nada. ¡Todo cobrado!</div>';
 }
@@ -547,7 +551,7 @@ function saleRow(v) {
       <div class="lab" style="margin:0">Pagos</div>
       ${ps.length ? ps.map(p => `<div class="pl"><span>${esc(shortDay(p.fecha))} · ${esc(p.metodo || '')}${p.pend ? ' · por enviar' : ''}</span><span><b>${money(p.monto)}</b> <button class="link" data-act="delPay" data-id="${esc(p.id)}">Quitar</button></span></div>`).join('') : '<div class="muted sm">Aún no ha pagado nada.</div>'}
       ${payForm && payForm.scope === 'v' && payForm.id === v.id ? payFormHtml(saldo) : ''}
-      <div class="acts" style="margin:0">${saldo > 0 ? `<button class="btn dark sm" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Registrar pago</button><button class="btn sm" data-act="qr" data-v="${saldo}" data-who="${esc(cliName(v.clienteId))}">QR</button>` : ''}<button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Borrar venta</button>${v.fechaPedido ? `<button class="link" data-act="toPedido" data-id="${esc(v.id)}">Volver a pedido</button>` : ''}</div></div>` : '');
+      <div class="acts" style="margin:0">${saldo > 0 ? `<button class="btn dark sm" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Registrar pago</button>` : ''}<button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Borrar venta</button>${v.fechaPedido ? `<button class="link" data-act="toPedido" data-id="${esc(v.id)}">Volver a pedido</button>` : ''}</div></div>` : '');
 }
 
 /* ---------- Dinero ---------- */
@@ -875,7 +879,7 @@ $('#qrFile').addEventListener('change', async e => {
     const data = await procesarQR(f);
     LS.set('qr', { ver: 'local', data });
     queue('qr', { data });
-    toast('QR guardado. Pruébalo con el botón QR de arriba.');
+    toast('QR guardado. Tócalo en "Mi QR de pago", arriba en Más.');
   } catch { toast('No se pudo leer esa imagen'); }
   e.target.value = '';
 });
@@ -915,7 +919,7 @@ function logout(msg) {
   pin = ''; me = null; D = null; Q = [];
   ['pin', 'me', 'data', 'queue'].forEach(LS.del);
   unlocked = false; priv = LS.get('ocultar', true);
-  $('#app').hidden = true; $('#hsave').hidden = true; $('#eye').hidden = true; $('#qrBtn').hidden = true; $('#privBox').hidden = true; $('#qrBox').hidden = true;
+  $('#app').hidden = true; $('#hsave').hidden = true; $('#eye').hidden = true; $('#privBox').hidden = true; $('#qrBox').hidden = true;
   showLogin(msg);
 }
 async function showLogin(msg) {

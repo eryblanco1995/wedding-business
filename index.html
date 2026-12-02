@@ -105,6 +105,9 @@ a.link{text-decoration:none;display:inline-flex;align-items:center}
 .editbar small{display:block;font-weight:600}
 .mergenote{display:grid;gap:4px;background:color-mix(in srgb,var(--gold) 22%,transparent);border-radius:12px;padding:10px 12px;font-size:14px}
 .mergenote .link{justify-self:start;padding:2px 0;min-height:32px}
+.qrtile{display:flex;align-items:center;gap:12px;width:100%;text-align:start;border:2px solid var(--line);background:var(--card);border-radius:16px;padding:10px 14px;margin-bottom:14px;color:var(--ink)}
+.qrtile svg{width:34px;height:34px;flex:none;color:var(--plum)}
+.qrtile b{display:block}.qrtile small{color:var(--soft);font-weight:600}
 .qrbox{position:fixed;inset:0;z-index:25;background:#fff;color:#1d1020;overflow:auto;padding:calc(14px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom))}
 .qrin{max-width:460px;margin:auto;display:grid;gap:12px;justify-items:center;text-align:center}
 .qrx{justify-self:end;border:0;background:#f1e6ee;color:#3a1f35;border-radius:12px;padding:10px 16px;font-weight:800;min-height:44px}
@@ -201,7 +204,6 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
     <svg width="40" height="30" viewBox="0 0 40 30" aria-hidden="true"><circle cx="14" cy="17" r="9.5" fill="none" stroke="#e2b04a" stroke-width="3.2"/><circle cx="26" cy="17" r="9.5" fill="none" stroke="#f6dca0" stroke-width="3.2"/><path d="M11 5l3-3 3 3-3 2z" fill="#fff"/></svg>
     <h1>Wedding Business</h1>
     <div class="hsave" id="hsave" hidden><small>Ahorro boda</small><b id="hAhorro">$0</b></div>
-    <button class="eye" id="qrBtn" data-act="qr" aria-label="Mostrar QR para pagar" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M21 14v.01M17 21h4v-4M14 18v3"/></svg></button>
     <button class="eye" id="eye" data-act="eye" aria-label="Mostrar valores" hidden></button>
   </div>
   <div id="net"><i></i><span id="netT">Cargando…</span></div>
@@ -246,8 +248,7 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
       <div><div class="lab">Pago</div>
         <div class="seg" id="modes"><button data-m="todo">Pagó todo</button><button data-m="abono">Abonó</button><button data-m="debe">Queda debiendo</button></div></div>
       <label id="abonoRow" hidden><span id="abonoL">¿Cuánto abonó?</span><input id="abono" inputmode="numeric" placeholder="0"></label>
-      <div id="metodoRow"><div class="lab">¿Cómo pagó?</div><div class="chips" id="metodos"></div>
-        <button class="btn sm" data-act="qrVenta" style="margin-top:8px">Mostrar QR para que te paguen</button></div>
+      <div id="metodoRow"><div class="lab">¿Cómo pagó?</div><div class="chips" id="metodos"></div></div>
       </div>
       <div class="row2"><label><span id="vFechaL">Fecha de la venta</span><input type="date" id="vFecha" autocomplete="off"></label><label>Nota (opcional)<input id="vNota" maxlength="140" placeholder="Ej: domicilio"></label></div>
       <div id="mergeNote" class="mergenote" hidden></div>
@@ -309,6 +310,7 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
 
   <!-- MÁS -->
   <section id="mas">
+    <button class="qrtile" data-act="qr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M21 14v.01M17 21h4v-4M14 18v3"/></svg><span><b>Mi QR de pago</b><small>Bre-B · toca para mostrarlo</small></span></button>
     <div class="seg s4" id="masTabs" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px"><button data-t="clientes">Clientes</button><button data-t="productos">Productos</button><button data-t="personas">Personas</button><button data-t="ajustes">Ajustes</button></div>
     <div id="mClientes">
       <div class="row2" style="margin-bottom:10px"><input id="clq" placeholder="Buscar cliente" autocomplete="off"><button class="btn dark" data-act="cliAddOpen">+ Nuevo cliente</button></div>
@@ -355,7 +357,7 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
       </form>
       <form id="payDataF" class="card stack" autocomplete="off">
         <h3 style="margin:0">Datos de pago (Bre-B)</h3>
-        <p class="muted sm" style="margin:0">Se muestran en la pantalla de pago, con el botón QR de arriba o de cada cobro.</p>
+        <p class="muted sm" style="margin:0">Se muestran al tocar "Mi QR de pago", arriba en Más.</p>
         <div class="row2"><label>Llave Bre-B<input id="pdLlave" maxlength="60"></label><label>A nombre de<input id="pdTit" maxlength="60" placeholder="Ej: Ery Blanco"></label></div>
         <button class="btn dark" type="submit">Guardar datos</button>
         <div class="lab" style="margin:6px 0 0">Código QR</div>
