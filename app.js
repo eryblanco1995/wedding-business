@@ -59,6 +59,7 @@ let P = { pv: 'mes', pm: 'mes' }, fSeller = '', fEstado = 'todas', fQ = '', open
 let movTipo = 'compra', movQuien = '', toastT = null, undoFn = null, syncing = false, lastOk = 0;
 let autoDay = today(), hiddenAt = 0, unlocked = false; // unlocked: ya se puso el PIN en esta sesión (solo en memoria)
 priv = LS.get('ocultar', true);
+let separar = false;
 let tipo = 'venta', editing = null, editFrom = 'ventas', pendTab = '', delivForm = null;
 
 /* ================= servidor ================= */
@@ -92,6 +93,10 @@ async function sync() {
       lastOk = Date.now();
       if (!Q.length) break;
     }
+    if (LS.get('qr', null) && LS.get('qr', null).ver === 'local' && D.config.qrVer && D.config.qrVer !== 'local') {
+      const q = LS.get('qr', null); LS.set('qr', { ver: D.config.qrVer, data: q.data });   // el QR que subí aquí ya está en la hoja
+    }
+    if (D.config.qrVer && (!LS.get('qr', null) || LS.get('qr', null).ver !== D.config.qrVer)) loadQR();
     setNet('ok');
   } catch (e) {
     if (e.code === 'pin') { syncing = false; logout('Tu PIN ya no es válido. Vuelve a entrar.'); return; }
@@ -152,6 +157,8 @@ function applyLocal({ op, datos: d }) {
   } else if (op === 'movimiento') { if (!D.movimientos.some(m => m.id === d.id)) D.movimientos.push({ ...d, pend: true }); }
   else if (op === 'borrarMovimiento') D.movimientos = D.movimientos.filter(m => m.id !== d.id);
   else if (op === 'config') D.config = { ...D.config, ...d };
+  else if (op === 'qr') D.config = { ...D.config, qrVer: 'local' };
+  else if (op === 'qrBorrar') D.config = { ...D.config, qrVer: '' };
 }
 
 /* ================= derivados ================= */
@@ -196,7 +203,7 @@ const findDup = (nombre, tel, except) => {
 function render() {
   if (!D || !me) return;
   derive();
-  $('#hsave').hidden = false; $('#eye').hidden = false;
+  $('#hsave').hidden = false; $('#eye').hidden = false; $('#qrBtn').hidden = false;
   $('#hAhorro').textContent = money(X.bal.disponible);
   $('#eye').innerHTML = priv ? EYE_OFF : EYE_ON;
   $('#eye').setAttribute('aria-label', priv ? 'Mostrar valores' : 'Ocultar valores');
@@ -261,6 +268,11 @@ function renderVender() {
   if (esPedido) $('#vFecha').removeAttribute('max'); else $('#vFecha').max = today();
   updateTotal();
 }
+function pedidoExistente() {
+  if (editing || tipo !== 'pedido' || !client || !client.id) return null;
+  const f = $('#vFecha').value;
+  return D.ventas.find(v => v.estado === 'pedido' && v.clienteId === client.id && v.fecha === f) || null;
+}
 function cartTotal() { let t = 0, u = 0; for (const id in cart) { t += cart[id].precio * cart[id].cant; u += cart[id].cant; } return { t, u }; }
 function updateTotal() {
   const { t, u } = cartTotal();
@@ -279,8 +291,13 @@ function updateTotal() {
   $('#vFechaW').hidden = !otro;
   if (otro) $('#vFechaWt').textContent = `Ojo: la fecha es ${shortDay(fv)}${fv.slice(0, 4) !== today().slice(0, 4) ? ' de ' + fv.slice(0, 4) : ''}, no hoy.`;
   $('#vWarn').textContent = w;
+  const ex = pedidoExistente();
+  $('#mergeNote').hidden = !ex;
+  if (ex) $('#mergeNote').innerHTML = separar
+    ? `<span>Se creará un pedido aparte para ${esc(cliName(ex.clienteId))}.</span><button class="link" data-act="mergeOn">Sumar al pedido que ya tiene</button>`
+    : `<span><b>${esc(cliName(ex.clienteId))} ya tiene un pedido para el ${esc(shortDay(ex.fecha))}:</b> ${esc(ex.detalle)}. Lo que agregues se suma a ese pedido.</span><button class="link" data-act="mergeOff">Crear pedido aparte</button>`;
   $('#vSave').disabled = !u || !!w;
-  const lbl = ev ? 'Guardar cambios' : esPedido ? 'Registrar pedido' : 'Registrar venta';
+  const lbl = ev ? 'Guardar cambios' : ex && !separar ? 'Sumar al pedido' : esPedido ? 'Registrar pedido' : 'Registrar venta';
   $('#vSave').textContent = u ? `${lbl} · ${moneyV(t)}` : lbl;
 }
 function renderCres() {
@@ -322,8 +339,21 @@ function saveSale() {
     return;
   }
   const esPedido = tipo === 'pedido';
-  if (esPedido) { d.estado = 'pedido'; d.fechaPedido = today(); }
   const monto = modo === 'todo' ? t : modo === 'abono' ? num($('#abono').value) : 0;
+  const ex = pedidoExistente();
+  if (ex && !separar) {
+    const its = (ex.items || []).map(i => ({ ...i }));
+    for (const n of items) { const m = its.find(i => i.pid === n.pid && i.precio === n.precio); if (m) m.cant += n.cant; else its.push(n); }
+    const nombre = cliName(ex.clienteId), fe = shortDay(ex.fecha);
+    LS.set('metodo', metodo);
+    resetVender();
+    queue('editarVenta', { id: ex.id, fecha: ex.fecha, vendedorId: ex.vendedorId, clienteId: ex.clienteId, items: its, nota: [ex.nota, d.nota].filter(Boolean).join(' · ') });
+    if (monto > 0) queue('pago', { id: newId('g'), ventaId: ex.id, monto, fecha: today(), metodo });
+    toast(`Sumado al pedido de ${nombre} para el ${fe} · ${moneyV(t)}`);
+    scrollTo({ top: 0 });
+    return;
+  }
+  if (esPedido) { d.estado = 'pedido'; d.fechaPedido = today(); }
   if (monto > 0) d.pago = { id: newId('g'), monto, fecha: esPedido ? today() : fecha, metodo };
   LS.set('metodo', metodo);
   resetVender();
@@ -332,7 +362,7 @@ function saveSale() {
   scrollTo({ top: 0 });
 }
 function resetVender() {
-  cart = {}; client = null; modo = 'todo'; editing = null; tipo = 'venta';
+  cart = {}; client = null; modo = 'todo'; editing = null; tipo = 'venta'; separar = false;
   $('#vNota').value = ''; $('#abono').value = ''; $('#cq').value = ''; $('#vFecha').value = today(); $('#newCli').hidden = true;
 }
 function startEdit(id, from) {
@@ -400,11 +430,12 @@ function renderPedidos() {
       return `<div class="debtor"><div class="dh"><div><b>${esc(cliName(v.clienteId))}</b><div class="muted sm">${g.cls === 'late' ? esc(whenLabel(v.fecha)) + ' · ' + esc(shortDay(v.fecha)) + ' · ' : ''}vende ${esc(perName(v.vendedorId))}${v.pend ? ' · por enviar' : ''}</div></div><div class="amt" style="color:var(--ink)">${money(v.total)}</div></div>
         <div style="margin-top:8px;font-weight:700">${esc(v.detalle)}</div>${v.nota ? `<div class="muted sm">${esc(v.nota)}</div>` : ''}
         <div class="sm" style="margin-top:4px">${ab ? `Anticipo ${money(ab)} · ` : ''}${saldo ? `<b style="color:var(--coral)">Falta ${money(saldo)}</b>` : '<span class="badge ok">Pagado</span>'}</div>
+        ${(X.pagosDe[v.id] || []).map(p => `<div class="pl sm"><span>Pago ${esc(shortDay(p.fecha))} · ${esc(p.metodo || '')}${p.pend ? ' · por enviar' : ''}</span><span><b>${money(p.monto)}</b> <button class="link" data-act="delPay" data-id="${esc(p.id)}">Quitar</button></span></div>`).join('')}
         ${delivForm === v.id ? `<form class="payf" data-form="deliv" data-id="${esc(v.id)}" style="margin-top:10px"><label>Fecha de entrega<input type="date" name="fecha" value="${t}" max="${t}"></label>
           ${saldo ? `<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="pago" checked style="width:22px;height:22px"> Pagó lo que faltaba (${moneyV(saldo)})</label>
           <div class="chips">${PAYS.map(x => `<button type="button" class="chip${x === metodo ? ' on' : ''}" data-pm="${x}">${x}</button>`).join('')}</div>` : ''}
           <div class="acts" style="margin:0"><button class="btn dark" type="submit">Confirmar entrega</button><button class="btn" type="button" data-act="delivClose">Cancelar</button></div></form>`
-        : `<div class="acts"><button class="btn dark sm" data-act="delivOpen" data-id="${esc(v.id)}">Entregado</button><button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Cancelar pedido</button>${waLink(c, 'pedido', { valor: saldo, detalle: v.detalle, fecha: longDay(v.fecha) })}</div>`}
+        : `<div class="acts"><button class="btn dark sm" data-act="delivOpen" data-id="${esc(v.id)}">Entregado</button><button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Cancelar pedido</button>${saldo ? `<button class="btn sm" data-act="qr" data-v="${saldo}" data-who="${esc(cliName(v.clienteId))}">QR</button>` : ''}${waLink(c, 'pedido', { valor: saldo, detalle: v.detalle, fecha: longDay(v.fecha) })}</div>`}
       </div>`;
     }).join('')).join('') : '<div class="empty">No hay pedidos por entregar.</div>';
 }
@@ -425,7 +456,7 @@ function renderCobrar() {
       ${g.vs.map(v => `<div class="dv"><div><b>${esc(shortDay(v.fecha))}</b> · ${esc(v.detalle)}<div class="muted sm">Total ${money(v.total)}${X.pagado[v.id] ? ' · abonó ' + money(X.pagado[v.id]) : ''} · vendió ${esc(perName(v.vendedorId))}</div></div>
         <div style="text-align:end"><b>${money(X.saldo[v.id])}</b><br><button class="link" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Cobrar</button></div></div>
         ${payForm && payForm.scope === 'v' && payForm.id === v.id ? payFormHtml(X.saldo[v.id]) : ''}`).join('')}
-      <div class="acts">${g.vs.length > 1 ? `<button class="btn dark sm" data-act="payOpen" data-scope="c" data-id="${esc(g.cid)}">Registrar pago general</button>` : ''}${waLink(c, 'cobro', { valor: g.debe, detalle: g.vs.map(v => v.detalle).join('; '), fecha: shortDay(g.vs[0].fecha) })}</div>
+      <div class="acts">${g.vs.length > 1 ? `<button class="btn dark sm" data-act="payOpen" data-scope="c" data-id="${esc(g.cid)}">Registrar pago general</button>` : ''}<button class="btn sm" data-act="qr" data-v="${g.debe}" data-who="${esc(cliName(g.cid))}">QR para pagar</button>${waLink(c, 'cobro', { valor: g.debe, detalle: g.vs.map(v => v.detalle).join('; '), fecha: shortDay(g.vs[0].fecha) })}</div>
       ${payForm && payForm.scope === 'c' && payForm.id === g.cid ? '<p class="muted sm">El pago se aplica primero a las deudas más antiguas.</p>' + payFormHtml(g.debe) : ''}</div>`;
   }).join('') : '<div class="empty">Nadie les debe nada. ¡Todo cobrado!</div>';
 }
@@ -516,7 +547,7 @@ function saleRow(v) {
       <div class="lab" style="margin:0">Pagos</div>
       ${ps.length ? ps.map(p => `<div class="pl"><span>${esc(shortDay(p.fecha))} · ${esc(p.metodo || '')}${p.pend ? ' · por enviar' : ''}</span><span><b>${money(p.monto)}</b> <button class="link" data-act="delPay" data-id="${esc(p.id)}">Quitar</button></span></div>`).join('') : '<div class="muted sm">Aún no ha pagado nada.</div>'}
       ${payForm && payForm.scope === 'v' && payForm.id === v.id ? payFormHtml(saldo) : ''}
-      <div class="acts" style="margin:0">${saldo > 0 ? `<button class="btn dark sm" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Registrar pago</button>` : ''}<button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Borrar venta</button>${v.fechaPedido ? `<button class="link" data-act="toPedido" data-id="${esc(v.id)}">Volver a pedido</button>` : ''}</div></div>` : '');
+      <div class="acts" style="margin:0">${saldo > 0 ? `<button class="btn dark sm" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Registrar pago</button><button class="btn sm" data-act="qr" data-v="${saldo}" data-who="${esc(cliName(v.clienteId))}">QR</button>` : ''}<button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Borrar venta</button>${v.fechaPedido ? `<button class="link" data-act="toPedido" data-id="${esc(v.id)}">Volver a pedido</button>` : ''}</div></div>` : '');
 }
 
 /* ---------- Dinero ---------- */
@@ -608,6 +639,12 @@ function previewMsgs() {
 }
 function renderAjustes() {
   $('#cfgF').hidden = priv; $('#cfgPriv').hidden = !priv;
+  const pf = $('#payDataF');
+  if (!pf.contains(document.activeElement)) { $('#pdLlave').value = llave(); $('#pdTit').value = titular(); }
+  const qd = qrData();
+  $('#qrPrev').hidden = !qd; if (qd) $('#qrPrev').src = qd;
+  $('#qrDelB').hidden = !qd;
+  $('#qrEmpty').hidden = !!qd;
   $('#prefOcultar').checked = LS.get('ocultar', true);
   const f = $('#cfgF');
   if (!f.contains(document.activeElement)) { $('#cfM').value = D.config.meta || ''; $('#cfF').value = D.config.fechaBoda || ''; }
@@ -634,7 +671,7 @@ document.addEventListener('click', e => {
   const tb = t.closest('#movTipo [data-t]'); if (tb) { movTipo = tb.dataset.t; renderDinero(); return; }
   const mt = t.closest('#masTabs [data-t]'); if (mt) { masTab = mt.dataset.t; renderMas(); return; }
   const es = t.closest('#fEstado [data-e]'); if (es) { fEstado = es.dataset.e; renderVentas(); return; }
-  const tp = t.closest('#tipoRow [data-tipo]'); if (tp) { tipo = tp.dataset.tipo; $('#vFecha').value = today(); renderVender(); return; }
+  const tp = t.closest('#tipoRow [data-tipo]'); if (tp) { tipo = tp.dataset.tipo; modo = tipo === 'pedido' ? 'debe' : 'todo'; separar = false; $('#vFecha').value = today(); renderVender(); return; }
   const pt = t.closest('#pendTabs [data-pt]'); if (pt) { pendTab = pt.dataset.pt; renderCobrar(); return; }
   const lq = t.closest('[data-lq]');
   if (lq) { const c = cart[lq.dataset.k]; if (c) { c.cant = Math.max(0, c.cant + +lq.dataset.lq); if (!c.cant) delete cart[lq.dataset.k]; } renderVender(); return; }
@@ -679,6 +716,13 @@ document.addEventListener('click', e => {
   else if (act === 'pTog') { const p = D.productos.find(x => x.id === id); if (p) queue('producto', { ...p, activo: p.activo === false }); }
   else if (act === 'pDel') { if (twoStep('¿Seguro? Las ventas pasadas se conservan')) queue('borrarProducto', { id }); }
   else if (act === 'syncNow') sync();
+  else if (act === 'mergeOff') { separar = true; updateTotal(); }
+  else if (act === 'mergeOn') { separar = false; updateTotal(); }
+  else if (act === 'qr') openQR(a.dataset.v ? +a.dataset.v : 0, a.dataset.who || '');
+  else if (act === 'qrClose') $('#qrBox').hidden = true;
+  else if (act === 'qrVenta') { const { t: tt } = cartTotal(); openQR(modo === 'abono' ? num($('#abono').value) : tt, client ? cliName(client.id) || (client.nuevo || {}).nombre : ''); }
+  else if (act === 'copyKey') { try { navigator.clipboard.writeText(llave()); toast('Llave copiada'); } catch { toast('No se pudo copiar'); } }
+  else if (act === 'qrDel') { if (twoStep('¿Quitar el QR?')) { queue('qrBorrar', {}); LS.del('qr'); toast('QR quitado'); } }
   else if (act === 'eye') { if (!priv) { priv = true; render(); } else if (unlocked) { priv = false; render(); } else openPriv(); }
   else if (act === 'privNo') closePriv();
   else if (act === 'usarHoy') { $('#vFecha').value = today(); updateTotal(); }
@@ -690,7 +734,7 @@ document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'cq') renderCres();
   else if (t.id === 'ncN' || t.id === 'ncT') checkNewCli();
-  else if (t.id === 'abono' || t.id === 'vFecha') updateTotal();
+  else if (t.id === 'abono' || t.id === 'vFecha') { if (t.id === 'vFecha') separar = false; updateTotal(); }
   else if (t.dataset.price) {
     const c = cart[t.dataset.price]; if (!c) return;
     c.precio = num(t.value);
@@ -756,6 +800,8 @@ document.addEventListener('submit', e => {
     queue('movimiento', { id: newId('m'), tipo: movTipo, monto, fecha: $('#mFecha').value || today(), descripcion: $('#mDesc').value.trim() || TIPOS[movTipo].t, personaId: movQuien || me.id });
     $('#mMonto').value = ''; $('#mDesc').value = ''; $('#mFecha').value = today();
     toast(`${TIPOS[movTipo].t} guardado · ${moneyV(monto)}`);
+  } else if (f.id === 'payDataF') {
+    queue('config', { pagoLlave: $('#pdLlave').value.trim(), pagoTitular: $('#pdTit').value.trim() }); toast('Datos de pago guardados');
   } else if (f.id === 'msgF') {
     queue('config', { msgCobro: $('#msC').value.trim(), msgPedido: $('#msP').value.trim() }); toast('Mensajes guardados');
   } else if (f.id === 'cfgF') {
@@ -772,6 +818,67 @@ $('#privF').addEventListener('submit', e => {
   if ($('#privPin').value.trim() === String(pin)) { priv = false; unlocked = true; closePriv(); render(); toast('Listo. Mientras la app siga abierta, el ojo muestra y oculta sin pedir PIN.'); }
   else { $('#privW').textContent = 'PIN incorrecto'; $('#privPin').value = ''; }
 }, true);
+const llave = () => (D && D.config.pagoLlave) || '@NEQUIERY61';
+const titular = () => (D && D.config.pagoTitular) || '';
+function qrData() { const q = LS.get('qr', null); return q && D && q.ver === D.config.qrVer && D.config.qrVer ? q.data : ''; }
+async function loadQR() {
+  if (!D || !D.config.qrVer || D.config.qrVer === 'local') return;
+  const q = LS.get('qr', null);
+  if (q && q.ver === D.config.qrVer) return;
+  try { const j = await call('qr'); if (j.ver && j.data) { LS.set('qr', { ver: j.ver, data: j.data }); renderAjustes(); } } catch {}
+}
+function openQR(valor, quien) {
+  const img = qrData();
+  $('#qrAmt').hidden = !valor;
+  $('#qrAmtV').textContent = moneyV(valor);
+  $('#qrWho').textContent = quien ? 'Cliente: ' + quien : '';
+  $('#qrImg').hidden = !img; if (img) $('#qrImg').src = img;
+  $('#qrNo').hidden = !!img;
+  $('#qrKeyBox').hidden = !!img;   // la imagen del banco ya trae el nombre y la llave
+  $('#qrKey').textContent = llave();
+  $('#qrName').textContent = titular();
+  $('#qrBox').hidden = false;
+}
+async function procesarQR(file) {
+  const url = URL.createObjectURL(file), img = new Image();
+  await new Promise((ok, ko) => { img.onload = ok; img.onerror = ko; img.src = url; });
+  const W = img.naturalWidth, H = img.naturalHeight, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.drawImage(img, 0, 0);
+  URL.revokeObjectURL(url);
+  // recorta los bordes blancos de la captura
+  const px = x.getImageData(0, 0, W, H).data;
+  let t = H, b = -1, l = W, r = -1;
+  for (let y = 0; y < H; y += 2) for (let i = 0; i < W; i += 2) {
+    const k = (y * W + i) * 4;
+    if (px[k] < 225 || px[k + 1] < 225 || px[k + 2] < 225) { if (y < t) t = y; if (y > b) b = y; if (i < l) l = i; if (i > r) r = i; }
+  }
+  if (b < 0) { t = 0; l = 0; b = H - 1; r = W - 1; }
+  const pad = Math.round(Math.max(W, H) * 0.015);
+  t = Math.max(0, t - pad); l = Math.max(0, l - pad); b = Math.min(H - 1, b + pad); r = Math.min(W - 1, r + pad);
+  const w = r - l + 1, h = b - t + 1;
+  let out = '';
+  for (const [max, q] of [[1000, 0.92], [800, 0.88], [650, 0.85]]) {
+    const s = Math.min(1, max / Math.max(w, h)), o = document.createElement('canvas');
+    o.width = Math.round(w * s); o.height = Math.round(h * s);
+    const ox = o.getContext('2d'); ox.fillStyle = '#fff'; ox.fillRect(0, 0, o.width, o.height);
+    ox.imageSmoothingQuality = 'high'; ox.drawImage(c, l, t, w, h, 0, 0, o.width, o.height);
+    const png = o.toDataURL('image/png'), jpg = o.toDataURL('image/jpeg', q);
+    out = png.length <= jpg.length ? png : jpg;
+    if (out.length < 450000) break;
+  }
+  return out;
+}
+$('#qrFile').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const data = await procesarQR(f);
+    LS.set('qr', { ver: 'local', data });
+    queue('qr', { data });
+    toast('QR guardado. Pruébalo con el botón QR de arriba.');
+  } catch { toast('No se pudo leer esa imagen'); }
+  e.target.value = '';
+});
 function toast(m, undo) {
   $('#tMsg').textContent = m;
   undoFn = undo || null;
@@ -808,7 +915,7 @@ function logout(msg) {
   pin = ''; me = null; D = null; Q = [];
   ['pin', 'me', 'data', 'queue'].forEach(LS.del);
   unlocked = false; priv = LS.get('ocultar', true);
-  $('#app').hidden = true; $('#hsave').hidden = true; $('#eye').hidden = true; $('#privBox').hidden = true;
+  $('#app').hidden = true; $('#hsave').hidden = true; $('#eye').hidden = true; $('#qrBtn').hidden = true; $('#privBox').hidden = true; $('#qrBox').hidden = true;
   showLogin(msg);
 }
 async function showLogin(msg) {
@@ -859,7 +966,7 @@ async function login(p) {
   me = j.yo; D = j.datos; Q = [];
   LS.set('pin', pin); LS.set('me', me); LS.set('data', D); LS.set('queue', Q);
   lastOk = Date.now();
-  showApp(); setNet('ok');
+  showApp(); setNet('ok'); loadQR();
 }
 
 addEventListener('online', sync);
