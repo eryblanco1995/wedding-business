@@ -45,7 +45,7 @@ nav a svg{width:24px;height:24px}
 nav a.on{color:var(--coral)}
 nav a em{position:absolute;top:4px;left:calc(50% + 8px);background:var(--coral);color:#fff;font-style:normal;font-size:11px;border-radius:9px;padding:0 6px;line-height:18px}
 @media(min-width:800px){body{padding-bottom:40px}nav{position:sticky;top:0;inset:auto;display:flex;justify-content:center;border:0;border-bottom:1px solid var(--line)}nav a{flex-direction:row;gap:8px;font-size:15px;padding:12px 18px;min-height:0}nav a.on{box-shadow:inset 0 -3px 0 var(--coral)}nav a em{position:static}}
-main{max-width:1000px;margin:auto;padding:16px max(4vw,12px)}
+main{max-width:1000px;margin:auto;padding:16px max(4vw,12px) 90px}
 section{display:none}section.on{display:block}
 h2{font-size:26px;font-weight:800;margin:4px 0 12px}
 h3{font-size:19px;font-weight:800;margin-bottom:10px}
@@ -108,6 +108,23 @@ a.link{text-decoration:none;display:inline-flex;align-items:center}
 .qrtile{display:flex;align-items:center;gap:12px;width:100%;text-align:start;border:2px solid var(--line);background:var(--card);border-radius:16px;padding:10px 14px;margin-bottom:14px;color:var(--ink)}
 .qrtile svg{width:34px;height:34px;flex:none;color:var(--plum)}
 .qrtile b{display:block}.qrtile small{color:var(--soft);font-weight:600}
+.vozfab{position:fixed;right:16px;bottom:calc(86px + env(safe-area-inset-bottom));z-index:24;width:62px;height:62px;border-radius:50%;border:0;background:var(--coral);color:#fff;display:none;place-items:center;box-shadow:0 6px 18px rgba(58,31,53,.35)}
+body.dentro .vozfab:not([hidden]){display:grid}
+.vozfab svg{width:30px;height:30px}
+.vozfab.on{background:var(--plum);animation:pulso 1.2s ease-in-out infinite}
+@keyframes pulso{50%{box-shadow:0 0 0 12px rgba(214,69,58,.18)}}
+@media(min-width:800px){.vozfab{bottom:24px}}
+.vozbox{position:fixed;left:0;right:0;bottom:0;z-index:22;background:var(--bg);border-radius:22px 22px 0 0;box-shadow:0 -10px 30px rgba(0,0,0,.25);padding:16px 16px calc(160px + env(safe-area-inset-bottom));display:grid;gap:10px;max-height:85vh;overflow:auto;max-width:640px;margin:auto}
+.vozhead{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.vozhead b{font:800 20px "Baloo 2",sans-serif;white-space:nowrap}
+.vozh2{display:flex;gap:10px;align-items:center;flex:none}
+.vozest{font-weight:800;color:var(--coral);min-height:22px}
+.voztxt{font-size:19px;font-weight:700;min-height:28px}
+.vozcard{background:var(--card);border-radius:14px;padding:12px;display:grid;gap:4px}
+.vozcard b{font:800 18px "Baloo 2",sans-serif}
+.vozcard .btn{text-align:start}
+.vozhelp{background:var(--card);border-radius:14px;padding:12px;font-size:14px;line-height:1.7}
+@media(prefers-reduced-motion:reduce){.vozfab.on{animation:none}}
 .qrbox{position:fixed;inset:0;z-index:25;background:#fff;color:#1d1020;overflow:auto;padding:calc(14px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom))}
 .qrin{max-width:460px;margin:auto;display:grid;gap:12px;justify-items:center;text-align:center}
 .qrx{justify-self:end;border:0;background:#f1e6ee;color:#3a1f35;border-radius:12px;padding:10px 16px;font-weight:800;min-height:44px}
@@ -347,6 +364,7 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
       <div class="card stack">
         <h3 style="margin:0">Privacidad</h3>
         <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="prefOcultar" style="width:22px;height:22px;flex:none"> Ocultar los valores cada vez que se abre la app en este celular</label>
+        <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="prefVoz" style="width:22px;height:22px;flex:none"> El asistente de voz responde en voz alta</label>
         <p class="muted sm" style="margin:0">Con el ojo cerrado se ocultan el ahorro, los totales, las deudas y los costos. La venta que estás registrando siempre se ve, para poder cobrarla. Después de poner el PIN, el ojo muestra y oculta sin volver a pedirlo mientras la app siga abierta. Si cierras la app, o la dejas más de 15 minutos, la pide de nuevo. Si sales más de un minuto, los valores se ocultan (pero se muestran sin PIN).</p>
       </div>
       <div class="empty" id="cfgPriv" hidden>La meta de ahorro está oculta. Toca el ojo de arriba para verla.</div>
@@ -391,6 +409,22 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
     </div>
   </section>
 </main>
+</div>
+<button id="vozFab" class="vozfab" aria-label="Hablarle a la app" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+<div id="vozBox" class="vozbox" hidden role="dialog" aria-label="Asistente de voz">
+  <div class="vozhead"><b>Asistente de voz</b><span class="vozh2"><button class="link" id="vozAyuda">Ejemplos</button><button class="btn sm" id="vozCerrar">Cerrar</button></span></div>
+  <div id="vozEst" class="vozest"></div>
+  <div id="vozTxt" class="voztxt"></div>
+  <div id="vozPlan"></div>
+  <div id="vozBtns" class="acts" style="margin:0" hidden><button class="btn dark" id="vozSi">Sí, registrar</button><button class="btn" id="vozNo">No</button></div>
+  <div class="acts" style="margin:0"><button class="btn sm" id="vozOtra">Hablar otra vez</button></div>
+  <div id="vozHelp" class="vozhelp" hidden>
+    <b>Pagos:</b> "Laura pagó 15 mil por Nequi" · "Juan me pagó todo en efectivo"<br>
+    <b>Entregas:</b> "Entregué el pedido de Laura" · "Entregué el pedido de Juan y me pagó por Nequi"<br>
+    <b>Pedidos:</b> "Pedido de Laura, 3 de pollo y 2 mixtos para el sábado" · "…y me dio 10 mil de anticipo"<br>
+    <b>Ventas:</b> "Vendí 2 de cerdo en efectivo" · "Venta a Juan de 3 de pollo, fiado"<br>
+    <b>Preguntas:</b> "¿Qué tengo para entregar hoy?" · "¿Cuánto me debe Laura?" · "¿Quién me debe?" · "¿Cuánto vendí hoy?"
+  </div>
 </div>
 <div id="qrBox" class="qrbox" hidden>
   <div class="qrin">

@@ -207,7 +207,7 @@ const findDup = (nombre, tel, except) => {
 function render() {
   if (!D || !me) return;
   derive();
-  $('#hsave').hidden = false; $('#eye').hidden = false;
+  $('#hsave').hidden = false; $('#eye').hidden = false; document.body.classList.add('dentro');
   $('#hAhorro').textContent = money(X.bal.disponible);
   $('#eye').innerHTML = priv ? EYE_OFF : EYE_ON;
   $('#eye').setAttribute('aria-label', priv ? 'Mostrar valores' : 'Ocultar valores');
@@ -651,6 +651,7 @@ function renderAjustes() {
   $('#qrDelB').hidden = !qd;
   $('#qrEmpty').hidden = !!qd;
   $('#prefOcultar').checked = LS.get('ocultar', true);
+  $('#prefVoz').checked = LS.get('vozHabla', true);
   const f = $('#cfgF');
   if (!f.contains(document.activeElement)) { $('#cfM').value = D.config.meta || ''; $('#cfF').value = D.config.fechaBoda || ''; }
   const mf = $('#msgF');
@@ -920,7 +921,7 @@ function logout(msg) {
   pin = ''; me = null; D = null; Q = [];
   ['pin', 'me', 'data', 'queue'].forEach(LS.del);
   unlocked = false; priv = LS.get('ocultar', true);
-  $('#app').hidden = true; $('#hsave').hidden = true; $('#eye').hidden = true; $('#privBox').hidden = true; $('#qrBox').hidden = true;
+  document.body.classList.remove('dentro'); $('#app').hidden = true; $('#hsave').hidden = true; $('#eye').hidden = true; $('#privBox').hidden = true; $('#qrBox').hidden = true;
   showLogin(msg);
 }
 async function showLogin(msg) {
@@ -989,6 +990,420 @@ setInterval(() => {
   if (a && a.matches && a.matches('input,textarea,select') && !Q.length) return; // no interrumpir mientras escribes
   sync();
 }, 60000);
+
+/* ================= asistente de voz ================= */
+const VOZ = (() => {
+  const UNI = { cero: 0, un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13,
+    catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20, veintiun: 21, veintiuno: 21, veintiuna: 21, veintidos: 22,
+    veintitres: 23, veinticuatro: 24, veinticinco: 25, veintiseis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29, treinta: 30, cuarenta: 40, cincuenta: 50,
+    sesenta: 60, setenta: 70, ochenta: 80, noventa: 90, cien: 100, ciento: 100, doscientos: 200, doscientas: 200, trescientos: 300, trescientas: 300,
+    cuatrocientos: 400, cuatrocientas: 400, quinientos: 500, quinientas: 500, seiscientos: 600, seiscientas: 600, setecientos: 700, setecientas: 700,
+    ochocientos: 800, ochocientas: 800, novecientos: 900, novecientas: 900 };
+  const MULT = { mil: 1000, luca: 1000, lucas: 1000, millon: 1e6, millones: 1e6 };
+  const DIAS = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const STOP = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'pastel', 'pasteles', 'por', 'para', 'con', 'y', 'a', 'un', 'una', 'unos', 'unas']);
+  const METODOS = [[/\befectivo|plata en mano|cash\b/, 'Efectivo'], [/\bnequi\b/, 'Nequi'], [/\bdaviplata\b/, 'Daviplata'],
+    [/\btransferencia|transfiri|consign|bancolombia|bre ?b\b|llave\b/, 'Transferencia']];
+  const sing = w => w.length > 4 && w.endsWith('es') && !w.endsWith('ces') ? [w, w.slice(0, -2), w.slice(0, -1)] : w.length > 3 && w.endsWith('s') ? [w, w.slice(0, -1)] : [w];
+
+  function limpiar(t) {
+    let s = normal(t).replace(/\$/g, ' ').replace(/(\d)[.,](?=\d{3}\b)/g, '$1').replace(/[¿?¡!.,;:]/g, ' ').replace(/\s+/g, ' ').trim();
+    // número en palabras -> dígitos ("quince mil", "dos lucas", "veinte y cinco mil")
+    const w = s.split(' '), out = [];
+    for (let i = 0; i < w.length;) {
+      const isNum = x => x in UNI || x in MULT || /^\d+$/.test(x);
+      if (!isNum(w[i])) { out.push(w[i]); i++; continue; }
+      let total = 0, cur = 0, j = i, used = false;
+      while (j < w.length) {
+        const x = w[j];
+        if (/^\d+$/.test(x)) { cur += +x; used = true; j++; }
+        else if (x in UNI) { if ((x === 'un' || x === 'una') && j + 1 < w.length && !(w[j + 1] in MULT) && !(w[j + 1] in UNI)) { cur += 1; used = true; j++; break; } cur += UNI[x]; used = true; j++; }
+        else if (x in MULT) { cur = (cur || 1) * MULT[x]; total += cur; cur = 0; used = true; j++; }
+        else if (x === 'y' && used && j + 1 < w.length && (w[j + 1] in UNI) && UNI[w[j + 1]] < 10) { j++; }
+        else break;
+      }
+      if (!used) { out.push(w[i]); i++; continue; }
+      out.push(String(Math.round(total + cur)));
+      i = j;
+    }
+    return out.join(' ');
+  }
+
+  function fecha(s) {
+    const t = today();
+    let m;
+    if (/\bpasado manana\b/.test(s)) return { f: addDays(t, 2), s: s.replace(/\bpasado manana\b/, ' ') };
+    if (/\b(para|el|de) manana\b|\bmanana\b(?! (en la|por la) )/.test(s) && !/\b(en|por) la manana\b/.test(s)) return { f: addDays(t, 1), s: s.replace(/\bmanana\b/, ' ') };
+    if (/\bhoy\b/.test(s)) return { f: t, s: s.replace(/\bhoy\b/, ' ') };
+    if (/\bayer\b/.test(s)) return { f: addDays(t, -1), s: s.replace(/\bayer\b/, ' ') };
+    if ((m = s.match(/\b(?:el )?(\d{1,2}) de (enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)\b/))) {
+      const mes = MESES.indexOf(m[2]) + 1, y = +t.slice(0, 4);
+      let f = `${y}-${String(mes).padStart(2, '0')}-${String(+m[1]).padStart(2, '0')}`;
+      if (f < addDays(t, -60)) f = `${y + 1}${f.slice(4)}`;
+      return { f, s: s.replace(m[0], ' ') };
+    }
+    for (let i = 0; i < 7; i++) {
+      const re = new RegExp(`\\b(?:el |este |para el )?${DIAS[i]}\\b`);
+      if (re.test(s)) {
+        const hoyD = keyDate(t).getUTCDay();
+        const d = (i - hoyD + 7) % 7;
+        return { f: addDays(t, d), s: s.replace(re, ' ') };
+      }
+    }
+    if ((m = s.match(/\b(?:para el|el dia|el) (\d{1,2})\b(?! (de|del|pollo|cerdo))/))) {
+      const dia = +m[1];
+      if (dia >= 1 && dia <= 31) {
+        let f = t.slice(0, 8) + String(dia).padStart(2, '0');
+        if (f < t) { const nm = addDays(t.slice(0, 8) + '28', 7); f = nm.slice(0, 8) + String(dia).padStart(2, '0'); }
+        return { f, s: s.replace(m[0], ' ') };
+      }
+    }
+    return { f: '', s };
+  }
+
+  function productos(s) {
+    const act = D.productos.filter(p => p.activo !== false);
+    const kw = act.map(p => ({ p, k: normal(p.nombre).split(' ').filter(w => !STOP.has(w)) }));
+    const toks = s.split(' '), items = [], usados = new Set();
+    toks.forEach((w, i) => {
+      for (const f of sing(w)) {
+        const cands = kw.filter(x => x.k.length && (x.k[0] === f || x.k.some(k => k === f)));
+        if (!cands.length) continue;
+        // elige el producto con más palabras presentes en la frase
+        cands.sort((a, b) => b.k.filter(k => toks.some(t => sing(t).includes(k))).length - a.k.filter(k => toks.some(t => sing(t).includes(k))).length);
+        const p = cands[0].p;
+        if (usados.has(p.id + ':' + i)) return;
+        let cant = 0;
+        for (let j = i - 1; j >= Math.max(0, i - 4); j--) { if (/^\d+$/.test(toks[j])) { cant = +toks[j]; break; } if (!STOP.has(toks[j]) && !/^(mas|y)$/.test(toks[j])) break; }
+        const prev = items.find(x => x.pid === p.id && x.pos === i);
+        if (!prev) { items.push({ pid: p.id, nombre: p.nombre, precio: p.precio, cant: cant || 1, pos: i }); usados.add(p.id + ':' + i); }
+        return;
+      }
+    });
+    // une repetidos ("2 de pollo ... y 1 de pollo")
+    const res = [];
+    items.forEach(it => { const r = res.find(x => x.pid === it.pid); if (r) r.cant += it.cant; else res.push({ pid: it.pid, nombre: it.nombre, precio: it.precio, cant: it.cant }); });
+    return res;
+  }
+
+  // ¿la palabra dicha se parece al nombre? (el micrófono a veces entiende "Lora" por "Laura")
+  function sim(a, b) {
+    if (a === b) return 1;
+    if (a.length < 4 || b.length < 4) return 0;
+    const m = [...Array(b.length + 1)].map((_, i) => [i]);
+    for (let j = 1; j <= a.length; j++) m[0][j] = j;
+    for (let i = 1; i <= b.length; i++) for (let j = 1; j <= a.length; j++)
+      m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (b[i - 1] === a[j - 1] ? 0 : 1));
+    const dist = m[b.length][a.length];
+    if (a[0] === b[0] && dist <= 2 && Math.max(a.length, b.length) >= 5) return 0.8;
+    return 1 - dist / Math.max(a.length, b.length);
+  }
+  function clientes(s) {
+    const toks = s.split(' ').filter(w => w.length >= 3 && !STOP.has(w));
+    const res = [];
+    for (const c of D.clientes) {
+      const ct = normal(c.nombre).split(' ').filter(w => w.length >= 2);
+      if (!ct.length) continue;
+      let score = 0;
+      ct.forEach((w, k) => { const best = Math.max(0, ...toks.map(t => sim(t, w))); if (best >= 0.8) score += k === 0 ? 2 : 1; });
+      const first = Math.max(0, ...toks.map(t => sim(t, ct[0])));
+      if (first >= 0.8 || score >= 2) res.push({ c, score });
+    }
+    res.sort((a, b) => b.score - a.score);
+    if (res.length > 1 && res[0].score > res[1].score) return [res[0].c];
+    return res.map(r => r.c);
+  }
+  function nombreNuevo(s) {
+    const malos = /^(pastel|pasteles|hoy|manana|nequi|efectivo|daviplata|transferencia|pedido|pedidos|venta|entrega|todo|fiado|debe|pago|pagado|mil|lucas|\d+)$/;
+    const esProd = w => D.productos.some(p => normal(p.nombre).split(' ').some(k => sing(w).includes(k)));
+    for (const m of s.matchAll(/\b(?:de|para|a|cliente|clienta|senora|senor|don|dona)\s+([a-z]+(?:\s+[a-z]+)?)/g)) {
+      const ws = [];
+      for (const w of m[1].split(' ')) { if (malos.test(w) || STOP.has(w) || esProd(w) || DIAS.includes(w)) break; ws.push(w); }
+      if (ws.length) return ws.slice(0, 2).map(w => w[0].toUpperCase() + w.slice(1)).join(' ');
+    }
+    return '';
+  }
+  const metodoDe = s => { for (const [re, m] of METODOS) if (re.test(s)) return m; return ''; };
+  const montoDe = (s, items) => {
+    // el monto es el número más grande que no sea una cantidad de productos ni una fecha
+    const ns = (s.match(/\b\d+\b/g) || []).map(Number).filter(n => !items.some(i => i.cant === n) || n >= 1000);
+    if (!ns.length) return 0;
+    let n = Math.max(...ns);
+    if (n > 0 && n < 1000) n *= 1000;           // "pagó 15" = 15 mil
+    return n;
+  };
+  const pendientesDe = cid => D.ventas.filter(v => v.clienteId === cid && X.saldo[v.id] > 0)
+    .sort((a, b) => (isSale(a) === isSale(b) ? a.fecha.localeCompare(b.fecha) : isSale(a) ? -1 : 1));
+
+  /** Convierte lo dicho en un plan: { tipo, resumen, decir, ejecutar(), opciones? } */
+  function interpretar(texto) {
+    const s0 = limpiar(texto);
+    if (!s0) return { tipo: 'nada', decir: 'No te escuché.' };
+    if (/^(cancela|cancelar|nada|olvidalo|no)$/.test(s0)) return { tipo: 'nada', decir: 'Listo, no hago nada.' };
+    const esPregunta = /^(que|quien|quienes|cuanto|cuantos|cuantas|dime|hay|como voy|cual)\b/.test(s0);
+    const { f, s } = fecha(s0);
+    const items = productos(s);
+    const cls = clientes(s);
+    const metodo = metodoDe(s);
+    const quiereEntrega = /\b(entregue|entregado|entregada|entrega|entregar|ya le lleve|le lleve|deje el pedido|ya recogio|recogio)\b/.test(s);
+    const quierePedido = /\b(pedido|pedidos|encargo|encargue|encargaron|encargado|me pidio|pidio|aparta|apartar|aparte|reserva|reservar)\b/.test(s);
+    const quiereVenta = /\b(vendi|venta|vendimos|vendio)\b/.test(s);
+    const quierePago = /\b(pago|pagado|pagada|pague|abono|abonaron|consigno|transfirio|me dio|me dieron|cancelo|me pagaron|me consigno)\b/.test(s);
+    const debe = /\b(fiado|fio|debe|debiendo|queda debiendo|sin pagar|no pago|despues paga|paga al entregar|pago al entregar|contra entrega)\b/.test(s);
+    const cli = cls[0] || null, ambiguo = cls.length > 1;
+
+    if (esPregunta) return consulta(s0, s, f, cls);
+    if (ambiguo && !(quiereVenta && !debe)) return { tipo: 'elegir', decir: `Hay varios clientes que se llaman parecido. ¿Cuál es?`, opciones: cls.slice(0, 4), texto };
+
+    // ENTREGA
+    const tienePedido = cli && D.ventas.some(v => v.estado === 'pedido' && v.clienteId === cli.id);
+    if (quiereEntrega && (!items.length || tienePedido)) {
+      if (!cli) return noEntendi('¿A quién le entregaste? Di, por ejemplo: entregué el pedido de Laura.');
+      const ps = D.ventas.filter(v => v.estado === 'pedido' && v.clienteId === cli.id).sort((a, b) => Math.abs(daysBetween(a.fecha, today())) - Math.abs(daysBetween(b.fecha, today())));
+      if (!ps.length) return noEntendi(`${cli.nombre} no tiene pedidos por entregar.`);
+      const v = ps[0], saldo = X.saldo[v.id];
+      const conPago = quierePago && !debe && saldo > 0;
+      const met = metodo || LS.get('metodo', 'Efectivo');
+      return {
+        tipo: 'accion', titulo: 'Entregar pedido',
+        lineas: [`Cliente: ${cli.nombre}`, `Pedido: ${v.detalle}`, `Era para: ${shortDay(v.fecha)}`, conPago ? `Pagó lo que faltaba: ${moneyV(saldo)} (${met})` : saldo ? `Queda debiendo: ${moneyV(saldo)}` : 'Ya estaba pagado'],
+        decir: `Entregar el pedido de ${cli.nombre}: ${v.detalle}.${conPago ? ` Y pagó ${pesos(saldo)} por ${met}.` : saldo ? ` Queda debiendo ${pesos(saldo)}.` : ''} ¿Lo registro?`,
+        ejecutar() {
+          const d = { id: v.id, fecha: today() };
+          if (conPago) { d.pago = { id: newId('g'), monto: saldo, fecha: today(), metodo: met }; LS.set('metodo', met); }
+          queue('entregar', d);
+          return 'Listo, pedido entregado.';
+        }
+      };
+    }
+
+    // PEDIDO NUEVO
+    if (items.length && (quierePedido || (f && f > today() && !quiereVenta))) {
+      const nuevo = !cli ? nombreNuevo(s) : '';
+      if (!cli && !nuevo) return noEntendi('¿Para quién es el pedido? Di, por ejemplo: pedido de Laura, 3 de pollo para el sábado.');
+      const fe = f || addDays(today(), 1);
+      const total = items.reduce((a, i) => a + i.precio * i.cant, 0);
+      const abono = quierePago && !debe ? (montoDe(s, items) || 0) : 0;
+      const anticipo = /\b(todo|completo|pago todo|pagado)\b/.test(s) && quierePago && !debe ? total : Math.min(abono, total);
+      const met = metodo || LS.get('metodo', 'Efectivo');
+      const ex = cli ? D.ventas.find(v => v.estado === 'pedido' && v.clienteId === cli.id && v.fecha === fe) : null;
+      const quien = cli ? cli.nombre : nuevo;
+      const det = items.map(i => `${i.cant} ${i.nombre}`).join(', ');
+      return {
+        tipo: 'accion', titulo: ex ? 'Sumar al pedido' : 'Pedido nuevo',
+        lineas: [`Cliente: ${quien}${cli ? '' : ' (cliente nuevo)'}`, `Productos: ${det}`, `Para: ${longDay(fe)}`, `Total: ${moneyV(total)}`,
+          anticipo ? `Anticipo: ${moneyV(anticipo)} (${met})` : 'Paga al entregar', ex ? `Se suma a su pedido de ese día (${ex.detalle})` : ''].filter(Boolean),
+        decir: `${ex ? 'Sumar al pedido' : 'Pedido'} de ${quien}: ${det}, para el ${longDay(fe)}. Total ${pesos(total)}.${anticipo ? ` Anticipo de ${pesos(anticipo)} por ${met}.` : ''} ¿Lo registro?`,
+        ejecutar() {
+          const its = items.map(({ pid, nombre, precio, cant }) => ({ pid, nombre, precio, cant }));
+          if (ex) {
+            const m = (ex.items || []).map(i => ({ ...i }));
+            for (const n of its) { const k = m.find(i => i.pid === n.pid && i.precio === n.precio); if (k) k.cant += n.cant; else m.push(n); }
+            queue('editarVenta', { id: ex.id, fecha: ex.fecha, vendedorId: ex.vendedorId, clienteId: ex.clienteId, items: m, nota: ex.nota || '' });
+            if (anticipo) queue('pago', { id: newId('g'), ventaId: ex.id, monto: anticipo, fecha: today(), metodo: met });
+          } else {
+            const d = { id: newId('v'), fecha: fe, vendedorId: me.id, items: its, nota: 'Registrado por voz', estado: 'pedido', fechaPedido: today() };
+            if (cli) d.clienteId = cli.id; else d.nuevoCliente = { id: newId('c'), nombre: nuevo, telefono: '' };
+            if (anticipo) d.pago = { id: newId('g'), monto: anticipo, fecha: today(), metodo: met };
+            queue('venta', d);
+          }
+          if (anticipo) LS.set('metodo', met);
+          return ex ? 'Listo, sumado al pedido.' : 'Listo, pedido registrado.';
+        }
+      };
+    }
+
+    // VENTA
+    if (items.length) {
+      const total = items.reduce((a, i) => a + i.precio * i.cant, 0);
+      const nuevo = !cli && debe ? nombreNuevo(s) : '';
+      if (debe && !cli && !nuevo) return noEntendi('Para dejarla debiendo necesito el nombre del cliente.');
+      const met = metodo || LS.get('metodo', 'Efectivo');
+      const abono = quierePago && debe ? Math.min(montoDe(s, items), total) : 0;
+      const quien = cli ? cli.nombre : nuevo;
+      const det = items.map(i => `${i.cant} ${i.nombre}`).join(', ');
+      const fe = f && f <= today() ? f : today();
+      return {
+        tipo: 'accion', titulo: 'Venta',
+        lineas: [quien ? `Cliente: ${quien}${cli ? '' : ' (cliente nuevo)'}` : 'Sin cliente', `Productos: ${det}`, `Total: ${moneyV(total)}`,
+          debe ? (abono ? `Abonó ${moneyV(abono)} (${met}) · debe ${moneyV(total - abono)}` : `Queda debiendo ${moneyV(total)}`) : `Pagada (${met})`, fe !== today() ? `Fecha: ${shortDay(fe)}` : ''].filter(Boolean),
+        decir: `Venta${quien ? ' a ' + quien : ''}: ${det}. Total ${pesos(total)}, ${debe ? (abono ? `abonó ${pesos(abono)}` : 'queda debiendo') : 'pagada por ' + met}. ¿La registro?`,
+        ejecutar() {
+          const d = { id: newId('v'), fecha: fe, vendedorId: me.id, items: items.map(({ pid, nombre, precio, cant }) => ({ pid, nombre, precio, cant })), nota: 'Registrado por voz' };
+          if (cli) d.clienteId = cli.id; else if (nuevo) d.nuevoCliente = { id: newId('c'), nombre: nuevo, telefono: '' };
+          const monto = debe ? abono : total;
+          if (monto > 0) { d.pago = { id: newId('g'), monto, fecha: fe, metodo: met }; LS.set('metodo', met); }
+          queue('venta', d);
+          return 'Listo, venta registrada.';
+        }
+      };
+    }
+
+    // PAGO
+    if (quierePago || metodo) {
+      if (!cli) return noEntendi('¿Quién te pagó? Di, por ejemplo: Laura pagó 15 mil por Nequi.');
+      const pend = pendientesDe(cli.id), deuda = pend.reduce((a, v) => a + X.saldo[v.id], 0);
+      if (!deuda) return noEntendi(`${cli.nombre} no tiene nada pendiente por pagar.`);
+      let monto = /\b(todo|completo|lo que debe|lo que debia|el total|todo lo que)\b/.test(s) ? deuda : montoDe(s, []);
+      if (!monto) monto = deuda;
+      const sobra = Math.max(0, monto - deuda); monto = Math.min(monto, deuda);
+      const met = metodo || LS.get('metodo', 'Efectivo');
+      const plan = []; let r = monto;
+      for (const v of pend) { if (r <= 0) break; const m = Math.min(r, X.saldo[v.id]); plan.push({ v, m }); r -= m; }
+      return {
+        tipo: 'accion', titulo: 'Registrar pago',
+        lineas: [`Cliente: ${cli.nombre}`, `Monto: ${moneyV(monto)} (${met})`, ...plan.map(x => `${x.v.estado === 'pedido' ? 'Pedido' : 'Venta'} del ${shortDay(x.v.fecha)}: ${moneyV(x.m)}`),
+          monto < deuda ? `Seguirá debiendo: ${moneyV(deuda - monto)}` : 'Queda a paz y salvo', sobra ? `Ojo: dijiste ${moneyV(monto + sobra)}, pero solo debía ${moneyV(deuda)}` : ''].filter(Boolean),
+        decir: `Pago de ${cli.nombre} por ${pesos(monto)}, en ${met}.${monto < deuda ? ` Seguirá debiendo ${pesos(deuda - monto)}.` : ' Queda a paz y salvo.'} ¿Lo registro?`,
+        ejecutar() {
+          plan.forEach(x => queue('pago', { id: newId('g'), ventaId: x.v.id, monto: x.m, fecha: today(), metodo: met }));
+          LS.set('metodo', met);
+          return 'Listo, pago registrado.';
+        }
+      };
+    }
+    return noEntendi('No entendí. Puedes decir, por ejemplo: entregué el pedido de Laura.');
+  }
+
+  function consulta(s0, s, f, cls) {
+    const cli = cls[0];
+    if (cli && /\b(debe|deben|debia|saldo)\b/.test(s0)) {
+      const d = pendientesDe(cli.id).filter(isSale).reduce((a, v) => a + X.saldo[v.id], 0);
+      const ped = D.ventas.filter(v => v.estado === 'pedido' && v.clienteId === cli.id);
+      return { tipo: 'respuesta', lineas: [`${cli.nombre} debe ${moneyV(d)}`, ped.length ? `Tiene ${plural(ped.length, 'pedido', 'pedidos')} por entregar` : ''].filter(Boolean),
+        decir: d ? `${cli.nombre} te debe ${pesos(d)}.` : `${cli.nombre} no te debe nada.` };
+    }
+    if (/\b(entregar|entrega|entregas|pedidos|preparar|hacer|hago|cocinar)\b/.test(s0) || (f && /\b(tengo|hay)\b/.test(s0))) {
+      const fe = f || today();
+      const vs = D.ventas.filter(v => v.estado === 'pedido' && (f ? v.fecha === fe : v.fecha <= fe));
+      if (!vs.length) return { tipo: 'respuesta', lineas: ['No hay pedidos'], decir: `No tienes pedidos para ${f ? 'el ' + longDay(fe) : 'hoy'}.` };
+      const tot = sumItems(vs).map(([n, q]) => `${q} ${n}`).join(', ');
+      const quienes = [...new Set(vs.map(v => cliName(v.clienteId)))];
+      return { tipo: 'respuesta', lineas: [`${f ? longDay(fe) : 'Hoy (y atrasados)'}: ${plural(vs.length, 'pedido', 'pedidos')}`, tot, 'Para: ' + quienes.join(', ')],
+        decir: `${f ? 'Para el ' + longDay(fe) : 'Para hoy'} tienes ${plural(vs.length, 'pedido', 'pedidos')}: ${tot}. Son de ${quienes.join(', ')}.` };
+    }
+    if (/\b(vendi|vendimos|ventas|venta|vendido)\b/.test(s0)) {
+      const semana = /\bsemana\b/.test(s0), mes = /\bmes\b/.test(s0);
+      const desde = semana ? addDays(today(), -6) : mes ? today().slice(0, 8) + '01' : (f || today()), hasta = f || today();
+      const vs = D.ventas.filter(v => isSale(v) && v.fecha >= desde && v.fecha <= hasta), tot = vs.reduce((a, v) => a + v.total, 0);
+      const cuando = semana ? 'en los últimos 7 días' : mes ? 'este mes' : f && f !== today() ? 'el ' + longDay(f) : 'hoy';
+      return { tipo: 'respuesta', lineas: [`Vendido ${cuando}: ${moneyV(tot)}`, plural(vs.length, 'venta', 'ventas')], decir: `${cuando[0].toUpperCase() + cuando.slice(1)} has vendido ${pesos(tot)}, en ${plural(vs.length, 'venta', 'ventas')}.` };
+    }
+    if (/\b(deben|cobrar|me deben|debe)\b/.test(s0)) {
+      const G = pendingByClient(), tot = G.reduce((a, g) => a + g.debe, 0);
+      return { tipo: 'respuesta', lineas: [`Te deben ${moneyV(tot)}`, ...G.slice(0, 5).map(g => `${cliName(g.cid)}: ${moneyV(g.debe)}`)],
+        decir: G.length ? `Te deben ${pesos(tot)} entre ${plural(G.length, 'cliente', 'clientes')}. ${G.slice(0, 3).map(g => `${cliName(g.cid)}, ${pesos(g.debe)}`).join('; ')}.` : 'Nadie te debe nada.' };
+    }
+    return noEntendi('Puedes preguntar: ¿qué tengo para entregar hoy?, ¿cuánto vendí hoy?, ¿cuánto me debe Laura?, o ¿quién me debe?');
+  }
+  const noEntendi = msg => ({ tipo: 'nada', decir: msg });
+  const pesos = n => { n = Math.round(n); return n % 1000 === 0 && n >= 1000 ? `${numFmt.format(n / 1000)} mil pesos` : `${numFmt.format(n)} pesos`; };
+  const esSi = t => /^(si|sí|claro|dale|listo|ok|okay|okey|de una|correcto|confirmo|confirmar|registra|registralo|hagale|hazlo|guardalo|guarda|si senor|si senora|asi es|perfecto|exacto)\b/.test(normal(t).replace(/[.,!¡¿?]/g, '').trim());
+  const esNo = t => /^(no|cancela|cancelar|nada|negativo|olvidalo|espera|para)\b/.test(normal(t).replace(/[.,!¡¿?]/g, '').trim());
+  return { interpretar, limpiar, fecha, esSi, esNo, pesos };
+})();
+window.__wbVoz = VOZ;   // para pruebas
+
+/* ---------- micrófono y voz ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let vozPlan = null, vozRec = null, vozEstado = 'cerrado';
+const vozHabla = () => LS.get('vozHabla', true) && 'speechSynthesis' in window;
+function vozUI(estado, txt) {
+  vozEstado = estado;
+  $('#vozBox').hidden = estado === 'cerrado';
+  $('#vozFab').classList.toggle('on', estado === 'escuchando' || estado === 'confirmando');
+  $('#vozEst').textContent = { escuchando: 'Te escucho…', confirmando: 'Di "sí" para registrar o "no" para cancelar', pensando: 'Un momento…', listo: '', error: '' }[estado] || '';
+  if (txt != null) $('#vozTxt').textContent = txt;
+}
+function hablar(texto, luego) {
+  if (!vozHabla()) { if (luego) setTimeout(luego, 150); return; }
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(texto);
+    u.lang = 'es-CO'; u.rate = 1.05;
+    const v = speechSynthesis.getVoices().find(x => /^es[-_](CO|419|MX|US)/i.test(x.lang)) || speechSynthesis.getVoices().find(x => /^es/i.test(x.lang));
+    if (v) u.voice = v;
+    let hecho = false;
+    const fin = () => { if (hecho) return; hecho = true; if (luego) setTimeout(luego, 250); };
+    u.onend = fin; u.onerror = fin;
+    setTimeout(fin, 1500 + texto.length * 75);   // por si el celular no avisa cuando termina
+    speechSynthesis.speak(u);
+  } catch { if (luego) luego(); }
+}
+function escuchar(modo) {
+  if (!SR) { toast('Este navegador no permite hablarle a la app. Usa Chrome.'); return; }
+  try { if (vozRec) vozRec.abort(); } catch {}
+  const r = new SR();
+  r.lang = 'es-CO'; r.interimResults = true; r.maxAlternatives = 3; r.continuous = false;
+  let final = '', alts = [];
+  r.onresult = e => {
+    let t = '';
+    for (const res of e.results) { t += res[0].transcript; if (res.isFinal) { final = t; alts = [...res].map(a => a.transcript); } }
+    $('#vozTxt').textContent = '“' + t + '”';
+  };
+  r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { vozUI('error', 'Dale permiso de micrófono a la app (en Chrome: candado › Micrófono › Permitir).'); } };
+  r.onend = () => {
+    vozRec = null;
+    if (vozEstado === 'cerrado') return;
+    if (modo === 'confirmar') {
+      if (final && VOZ.esSi(final)) return vozConfirmar();
+      if (final && VOZ.esNo(final)) return vozCancelar('Cancelado.');
+      vozUI('confirmando'); $('#vozEst').textContent = 'No te escuché bien. Toca "Sí, registrar" o "No".'; return;
+    }
+    if (!final) { vozUI('error'); $('#vozEst').textContent = 'No te escuché. Toca el micrófono e inténtalo de nuevo.'; return; }
+    // usa la alternativa que mejor se entienda
+    let plan = null;
+    for (const a of [final, ...alts]) { const p = VOZ.interpretar(a); if (!plan || (plan.tipo === 'nada' && p.tipo !== 'nada')) plan = p; if (p.tipo !== 'nada') break; }
+    mostrarPlan(plan);
+  };
+  vozRec = r;
+  vozUI(modo === 'confirmar' ? 'confirmando' : 'escuchando', modo === 'confirmar' ? null : '');
+  if (modo !== 'confirmar') { $('#vozPlan').innerHTML = ''; $('#vozBtns').hidden = true; }
+  try { r.start(); } catch { vozUI('error', 'No se pudo usar el micrófono.'); }
+}
+function mostrarPlan(plan) {
+  vozPlan = plan;
+  const L = plan.lineas || [];
+  if (plan.tipo === 'elegir') {
+    $('#vozPlan').innerHTML = `<div class="vozcard"><b>¿Cuál cliente?</b>${plan.opciones.map(c => `<button class="btn" data-vozcli="${esc(c.id)}">${esc(c.nombre)}${c.telefono ? ' · ' + esc(c.telefono) : ''}</button>`).join('')}</div>`;
+    $('#vozBtns').hidden = true; vozUI('listo'); hablar(plan.decir); return;
+  }
+  $('#vozPlan').innerHTML = L.length || plan.titulo ? `<div class="vozcard">${plan.titulo ? `<b>${esc(plan.titulo)}</b>` : ''}${L.map(l => `<div>${esc(l)}</div>`).join('')}</div>` : `<div class="vozcard"><div>${esc(plan.decir)}</div></div>`;
+  $('#vozBtns').hidden = plan.tipo !== 'accion';
+  if (plan.tipo === 'accion') { vozUI('confirmando'); hablar(plan.decir, () => { if (vozEstado === 'confirmando' && vozPlan === plan) escuchar('confirmar'); }); }
+  else { vozUI('listo'); if (plan.tipo === 'nada') $('#vozEst').textContent = 'Toca el micrófono para intentarlo otra vez.'; hablar(plan.decir); }
+}
+function vozConfirmar() {
+  const p = vozPlan; if (!p || !p.ejecutar) return;
+  try { if (vozRec) vozRec.abort(); } catch {}
+  vozPlan = null;
+  const msg = p.ejecutar();
+  $('#vozBtns').hidden = true; vozUI('listo'); $('#vozEst').textContent = msg;
+  hablar(msg);
+  setTimeout(() => { if (vozEstado === 'listo' && !vozPlan) vozUI('cerrado'); }, 2500);
+}
+function vozCancelar(msg) {
+  try { if (vozRec) vozRec.abort(); } catch {}
+  vozPlan = null; $('#vozBtns').hidden = true; vozUI('listo'); $('#vozEst').textContent = msg || 'Cancelado.';
+  if (msg) hablar(msg);
+}
+$('#vozFab').hidden = !SR;
+$('#vozFab').addEventListener('click', () => { if (vozEstado === 'escuchando') { try { vozRec.stop(); } catch {} return; } $('#vozHelp').hidden = true; escuchar('orden'); });
+$('#vozBox').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.vozcli) {
+    const c = X.cli[b.dataset.vozcli]; const t = $('#vozTxt').textContent.replace(/[“”]/g, '');
+    // vuelve a interpretar, dejando solo ese cliente con ese nombre
+    const otros = D.clientes; D.clientes = [c]; const plan = VOZ.interpretar(t); D.clientes = otros; mostrarPlan(plan); return;
+  }
+  if (b.id === 'vozSi') vozConfirmar();
+  else if (b.id === 'vozNo') vozCancelar();
+  else if (b.id === 'vozOtra') escuchar('orden');
+  else if (b.id === 'vozCerrar') { try { if (vozRec) vozRec.abort(); } catch {} try { speechSynthesis.cancel(); } catch {} vozPlan = null; vozUI('cerrado'); }
+  else if (b.id === 'vozAyuda') $('#vozHelp').hidden = !$('#vozHelp').hidden;
+});
+document.addEventListener('change', e => { if (e.target.id === 'prefVoz') LS.set('vozHabla', e.target.checked); });
 
 if (pin && me && D) { showApp(); sync(); } else if (pin && API) { login(pin).catch(() => showLogin()); } else showLogin();
 
