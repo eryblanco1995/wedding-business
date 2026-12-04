@@ -61,6 +61,8 @@ let autoDay = today(), hiddenAt = 0, unlocked = false; // unlocked: ya se puso e
 priv = LS.get('ocultar', true);
 let separar = false;
 let tipo = 'venta', editing = null, editFrom = 'ventas', pendTab = '', delivForm = null;
+// lo que llevas escrito en un formulario abierto: así una sincronización no lo borra ni lo vuelve a marcar
+let formEstado = {}, toPedForm = null;
 
 /* ================= servidor ================= */
 async function call(accion, datos) {
@@ -97,10 +99,11 @@ async function sync() {
       lastOk = Date.now();
       if (!Q.length) break;
     }
-    if (LS.get('qr', null) && LS.get('qr', null).ver === 'local' && D.config.qrVer && D.config.qrVer !== 'local') {
-      const q = LS.get('qr', null); LS.set('qr', { ver: D.config.qrVer, data: q.data });   // el QR que subí aquí ya está en la hoja
+    for (const c of ['breb', 'nequi']) {
+      const k = QRK[c], v = D.config[k.ver], q = LS.get(k.ls, null);
+      if (q && q.ver === 'local' && v && v !== 'local') LS.set(k.ls, { ver: v, data: q.data });   // el QR que subí aquí ya está en la hoja
+      if (v && v !== 'local' && (!LS.get(k.ls, null) || LS.get(k.ls, null).ver !== v)) loadQR(c);
     }
-    if (D.config.qrVer && (!LS.get('qr', null) || LS.get('qr', null).ver !== D.config.qrVer)) loadQR();
     setNet('ok');
   } catch (e) {
     if (e.code === 'pin') { syncing = false; logout('Tu PIN ya no es válido. Vuelve a entrar.'); return; }
@@ -161,8 +164,8 @@ function applyLocal({ op, datos: d }) {
   } else if (op === 'movimiento') { if (!D.movimientos.some(m => m.id === d.id)) D.movimientos.push({ ...d, pend: true }); }
   else if (op === 'borrarMovimiento') D.movimientos = D.movimientos.filter(m => m.id !== d.id);
   else if (op === 'config') D.config = { ...D.config, ...d };
-  else if (op === 'qr') D.config = { ...D.config, qrVer: 'local' };
-  else if (op === 'qrBorrar') D.config = { ...D.config, qrVer: '' };
+  else if (op === 'qr') D.config = { ...D.config, [QRK[d.cual === 'nequi' ? 'nequi' : 'breb'].ver]: 'local' };
+  else if (op === 'qrBorrar') D.config = { ...D.config, [QRK[d.cual === 'nequi' ? 'nequi' : 'breb'].ver]: '' };
 }
 
 /* ================= derivados ================= */
@@ -262,7 +265,7 @@ function renderVender() {
     const p = D.productos.find(x => x.id === c.pid);
     return `<div class="line"><div class="ln">${esc(c.nombre)}<small>${p && c.precio !== p.precio ? 'Precio normal ' + moneyV(p.precio) : ''}</small></div><span class="st">${moneyV(c.precio * c.cant)}</span>
       <div class="lq"><button data-lq="-1" data-k="${esc(k)}" aria-label="Quitar uno">−</button><span>${c.cant}</span><button data-lq="1" data-k="${esc(k)}" aria-label="Agregar uno">+</button></div>
-      <label>c/u <input inputmode="numeric" aria-label="Precio por unidad de ${esc(c.nombre)}" value="${c.precio}" data-price="${esc(k)}"></label></div>`;
+      <label>c/u <input inputmode="numeric" data-money aria-label="Precio por unidad de ${esc(c.nombre)}" value="${miles(c.precio) || 0}" data-price="${esc(k)}"></label></div>`;
   }).join('');
   for (const b of $$('#modes button')) b.classList.toggle('on', b.dataset.m === modo);
   $('#abonoRow').hidden = modo !== 'abono';
@@ -382,7 +385,7 @@ function startEdit(id, from) {
 
 /* ---------- Cobrar ---------- */
 function payFormHtml(max) {
-  return `<form class="payf" data-form="pay"><div class="row2"><label>Monto que pagó<input name="monto" inputmode="numeric" value="${max}"></label><label>Fecha del pago<input type="date" name="fecha" value="${today()}" max="${today()}"></label></div>
+  return `<form class="payf" data-form="pay"><div class="row2"><label>Monto que pagó<input name="monto" inputmode="numeric" data-money value="${formEstado.monto ?? miles(max)}"></label><label>Fecha del pago<input type="date" name="fecha" value="${formEstado.fecha || today()}" max="${today()}"></label></div>
     <div class="chips">${PAYS.map(m => `<button type="button" class="chip${m === metodo ? ' on' : ''}" data-pm="${m}">${m}</button>`).join('')}</div>
     <div class="acts" style="margin:0"><button class="btn dark" type="submit">Guardar pago</button><button class="btn" type="button" data-act="payClose">Cancelar</button></div></form>`;
 }
@@ -393,6 +396,18 @@ function pendingByClient() {
     .sort((a, b) => a.vs[0].fecha.localeCompare(b.vs[0].fecha));
 }
 const numFmt = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 });
+const miles = n => (+n ? numFmt.format(Math.round(+n)) : '');
+// puntos de mil mientras se escribe un valor (15000 -> 15.000), sin mover el cursor
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (!t.matches || !t.matches('[data-money]')) return;
+  const antes = t.value.slice(0, t.selectionStart ?? t.value.length).replace(/\D/g, '').length;
+  const n = t.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+  t.value = n ? numFmt.format(+n) : '';
+  let pos = 0, c = 0;
+  while (pos < t.value.length && c < antes) { if (/\d/.test(t.value[pos])) c++; pos++; }
+  try { t.setSelectionRange(pos, pos); } catch {}
+}, true);
 function fillMsg(tpl, c, x) {
   const persona = String(c && c.nombre || '').trim().split(/\s+/)[0] || '';
   return String(tpl).replace(/\[(persona|nombre)\]/gi, persona).replace(/\[valor\]/gi, numFmt.format(Math.round(x.valor || 0)))
@@ -435,9 +450,9 @@ function renderPedidos() {
         <div style="margin-top:8px;font-weight:700">${esc(v.detalle)}</div>${v.nota ? `<div class="muted sm">${esc(v.nota)}</div>` : ''}
         <div class="sm" style="margin-top:4px">${ab ? `Anticipo ${money(ab)} · ` : ''}${saldo ? `<b style="color:var(--coral)">Falta ${money(saldo)}</b>` : '<span class="badge ok">Pagado</span>'}</div>
         ${(X.pagosDe[v.id] || []).map(p => `<div class="pl sm"><span>Pago ${esc(shortDay(p.fecha))} · ${esc(p.metodo || '')}${p.pend ? ' · por enviar' : ''}</span><span><b>${money(p.monto)}</b> <button class="link" data-act="delPay" data-id="${esc(p.id)}">Quitar</button></span></div>`).join('')}
-        ${delivForm === v.id ? `<form class="payf" data-form="deliv" data-id="${esc(v.id)}" style="margin-top:10px"><label>Fecha de entrega<input type="date" name="fecha" value="${t}" max="${t}"></label>
-          ${saldo ? `<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="pago" checked style="width:22px;height:22px"> Pagó lo que faltaba (${moneyV(saldo)})</label>
-          <div class="chips">${PAYS.map(x => `<button type="button" class="chip${x === metodo ? ' on' : ''}" data-pm="${x}">${x}</button>`).join('')}</div>` : ''}
+        ${delivForm === v.id ? `<form class="payf" data-form="deliv" data-id="${esc(v.id)}" style="margin-top:10px"><label>Fecha de entrega<input type="date" name="fecha" value="${formEstado.fecha || t}" max="${t}"></label>
+          ${saldo ? `<label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" name="pago" ${formEstado.pago === false ? '' : 'checked'} style="width:22px;height:22px"> Pagó lo que faltaba (${moneyV(saldo)})</label>
+          <div class="chips"${formEstado.pago === false ? ' hidden' : ''}>${PAYS.map(x => `<button type="button" class="chip${x === metodo ? ' on' : ''}" data-pm="${x}">${x}</button>`).join('')}</div>` : ''}
           <div class="acts" style="margin:0"><button class="btn dark" type="submit">Confirmar entrega</button><button class="btn" type="button" data-act="delivClose">Cancelar</button></div></form>`
         : payForm && payForm.scope === 'v' && payForm.id === v.id ? '<p class="muted sm" style="margin:10px 0 4px">Pago antes de entregar: el pedido sigue en Por entregar.</p>' + payFormHtml(saldo)
         : `<div class="acts"><button class="btn dark sm" data-act="delivOpen" data-id="${esc(v.id)}">Entregado</button>${saldo ? `<button class="btn sm" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Registrar pago</button>` : ''}<button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Cancelar pedido</button>${waLink(c, 'pedido', { valor: saldo, detalle: v.detalle, fecha: longDay(v.fecha) })}</div>`}
@@ -477,7 +492,7 @@ function savePay(f) {
     if (m > 0) { ops.push({ id: newId('g'), ventaId: v.id, monto: m, fecha, metodo }); monto -= m; }
   }
   if (!ops.length) return;
-  payForm = null;
+  payForm = null; formEstado = {};
   ops.forEach(o => { Q.push({ op: 'pago', datos: o }); applyLocal({ op: 'pago', datos: o }); });
   LS.set('queue', Q); LS.set('metodo', metodo);
   render(); sync();
@@ -552,7 +567,10 @@ function saleRow(v) {
       <div class="lab" style="margin:0">Pagos</div>
       ${ps.length ? ps.map(p => `<div class="pl"><span>${esc(shortDay(p.fecha))} · ${esc(p.metodo || '')}${p.pend ? ' · por enviar' : ''}</span><span><b>${money(p.monto)}</b> <button class="link" data-act="delPay" data-id="${esc(p.id)}">Quitar</button></span></div>`).join('') : '<div class="muted sm">Aún no ha pagado nada.</div>'}
       ${payForm && payForm.scope === 'v' && payForm.id === v.id ? payFormHtml(saldo) : ''}
-      <div class="acts" style="margin:0">${saldo > 0 ? `<button class="btn dark sm" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Registrar pago</button>` : ''}<button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Borrar venta</button>${v.fechaPedido ? `<button class="link" data-act="toPedido" data-id="${esc(v.id)}">Volver a pedido</button>` : ''}</div></div>` : '');
+      <div class="acts" style="margin:0">${saldo > 0 ? `<button class="btn dark sm" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Registrar pago</button>` : ''}<button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Borrar venta</button><button class="btn sm" data-act="toPedOpen" data-id="${esc(v.id)}">Pasar a pedido</button></div>
+      ${toPedForm === v.id ? `<form class="payf" data-form="toped" data-id="${esc(v.id)}"><div class="sm">¿Era un pedido? Pasa a <b>Pendientes › Por entregar</b>. Los pagos que tenga se conservan como anticipo.</div>
+        <label>Fecha de entrega<input type="date" name="fecha" value="${formEstado.fecha || (v.fecha > today() ? v.fecha : addDays(today(), 1))}"></label>
+        <div class="acts" style="margin:0"><button class="btn dark" type="submit">Pasar a pedido</button><button class="btn" type="button" data-act="toPedClose">Cancelar</button></div></form>` : ''}</div>` : '');
 }
 
 /* ---------- Dinero ---------- */
@@ -618,7 +636,7 @@ function renderProductos() {
   const L = sortedProducts();
   $('#pList').innerHTML = L.length ? L.map((p, i) => `<form class="card stack" data-form="prod" data-id="${esc(p.id)}" style="${p.activo === false ? 'opacity:.6' : ''}">
     <label>Nombre<input name="nombre" value="${esc(p.nombre)}" maxlength="60"></label>
-    <div class="row2"><label>Precio<input name="precio" inputmode="numeric" value="${p.precio || ''}" placeholder="0"></label><label>Costo<input name="costo" inputmode="numeric" value="${p.costo || ''}" placeholder="opcional"></label></div>
+    <div class="row2"><label>Precio<input name="precio" inputmode="numeric" data-money value="${miles(p.precio)}" placeholder="0"></label><label>Costo<input name="costo" inputmode="numeric" data-money value="${miles(p.costo)}" placeholder="opcional"></label></div>
     <div class="acts" style="margin:0"><button class="btn dark sm" type="submit">Guardar</button>
       <button class="btn sm" type="button" data-act="pUp" data-id="${esc(p.id)}" ${i ? '' : 'disabled'} aria-label="Subir">↑</button>
       <button class="btn sm" type="button" data-act="pDown" data-id="${esc(p.id)}" ${i < L.length - 1 ? '' : 'disabled'} aria-label="Bajar">↓</button>
@@ -646,14 +664,16 @@ function renderAjustes() {
   $('#cfgF').hidden = priv; $('#cfgPriv').hidden = !priv;
   const pf = $('#payDataF');
   if (!pf.contains(document.activeElement)) { $('#pdLlave').value = llave(); $('#pdTit').value = titular(); }
-  const qd = qrData();
-  $('#qrPrev').hidden = !qd; if (qd) $('#qrPrev').src = qd;
-  $('#qrDelB').hidden = !qd;
-  $('#qrEmpty').hidden = !!qd;
+  for (const c of ['breb', 'nequi']) {
+    const qd = qrData(c), box = $(`#qrUp-${c}`);
+    box.querySelector('img').hidden = !qd; if (qd) box.querySelector('img').src = qd;
+    box.querySelector('[data-act=qrDel]').hidden = !qd;
+    box.querySelector('.qrempty').hidden = !!qd;
+  }
   $('#prefOcultar').checked = LS.get('ocultar', true);
   $('#prefVoz').checked = LS.get('vozHabla', true);
   const f = $('#cfgF');
-  if (!f.contains(document.activeElement)) { $('#cfM').value = D.config.meta || ''; $('#cfF').value = D.config.fechaBoda || ''; }
+  if (!f.contains(document.activeElement)) { $('#cfM').value = miles(D.config.meta); $('#cfF').value = D.config.fechaBoda || ''; }
   const mf = $('#msgF');
   if (!mf.contains(document.activeElement)) { $('#msC').value = tplCobro(); $('#msP').value = tplPedido(); }
   previewMsgs();
@@ -704,14 +724,15 @@ document.addEventListener('click', e => {
     client = { nuevo: { id: newId('c'), nombre, telefono: $('#ncT').value.trim() } };
     $('#newCli').hidden = true; $('#cq').value = ''; renderVender();
   }
-  else if (act === 'payOpen') { payForm = { scope: a.dataset.scope, id }; render(); const f = $('form[data-form=pay] input[name=monto]'); if (f) f.focus(); }
-  else if (act === 'payClose') { payForm = null; render(); }
+  else if (act === 'payOpen') { payForm = { scope: a.dataset.scope, id }; formEstado = {}; render(); const f = $('form[data-form=pay] input[name=monto]'); if (f) f.focus(); }
+  else if (act === 'payClose') { payForm = null; formEstado = {}; render(); }
   else if (act === 'edit') startEdit(id, location.hash.slice(1) || 'ventas');
   else if (act === 'editCancel') { const back = editFrom; resetVender(); render(); location.hash = '#' + back; }
-  else if (act === 'delivOpen') { delivForm = id; renderCobrar(); }
-  else if (act === 'delivClose') { delivForm = null; renderCobrar(); }
-  else if (act === 'toPedido') { if (twoStep('¿Volver a pedido?')) { openSale = null; queue('entregar', { id, estado: 'pedido' }); toast('Volvió a Pendientes › Por entregar'); } }
-  else if (act === 'saleOpen') { openSale = openSale === id ? null : id; payForm = null; renderVentas(); }
+  else if (act === 'delivOpen') { delivForm = id; formEstado = {}; renderCobrar(); }
+  else if (act === 'delivClose') { delivForm = null; formEstado = {}; renderCobrar(); }
+  else if (act === 'toPedOpen') { toPedForm = id; formEstado = {}; renderVentas(); }
+  else if (act === 'toPedClose') { toPedForm = null; formEstado = {}; renderVentas(); }
+  else if (act === 'saleOpen') { openSale = openSale === id ? null : id; payForm = null; toPedForm = null; renderVentas(); }
   else if (act === 'delPay') { if (twoStep('¿Seguro?')) { queue('borrarPago', { id }); toast('Pago quitado'); } }
   else if (act === 'delSale') { if (twoStep('¿Seguro? Toca otra vez')) { openSale = null; queue('borrarVenta', { id }); toast('Venta borrada'); } }
   else if (act === 'delMov') { if (twoStep('¿Seguro?')) { queue('borrarMovimiento', { id }); toast('Movimiento borrado'); } }
@@ -724,11 +745,10 @@ document.addEventListener('click', e => {
   else if (act === 'syncNow') sync();
   else if (act === 'mergeOff') { separar = true; updateTotal(); }
   else if (act === 'mergeOn') { separar = false; updateTotal(); }
-  else if (act === 'qr') openQR(a.dataset.v ? +a.dataset.v : 0, a.dataset.who || '');
+  else if (act === 'qr') openQR(a.dataset.cual || 'breb', a.dataset.v ? +a.dataset.v : 0, a.dataset.who || '');
   else if (act === 'qrClose') $('#qrBox').hidden = true;
-  else if (act === 'qrVenta') { const { t: tt } = cartTotal(); openQR(modo === 'abono' ? num($('#abono').value) : tt, client ? cliName(client.id) || (client.nuevo || {}).nombre : ''); }
   else if (act === 'copyKey') { try { navigator.clipboard.writeText(llave()); toast('Llave copiada'); } catch { toast('No se pudo copiar'); } }
-  else if (act === 'qrDel') { if (twoStep('¿Quitar el QR?')) { queue('qrBorrar', {}); LS.del('qr'); toast('QR quitado'); } }
+  else if (act === 'qrDel') { const c = a.dataset.cual; if (twoStep('¿Quitar este QR?')) { queue('qrBorrar', { cual: c }); LS.del(QRK[c].ls); toast('QR quitado'); } }
   else if (act === 'eye') { if (!priv) { priv = true; render(); } else if (unlocked) { priv = false; render(); } else openPriv(); }
   else if (act === 'privNo') closePriv();
   else if (act === 'usarHoy') { $('#vFecha').value = today(); updateTotal(); }
@@ -764,11 +784,18 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   const f = e.target, kind = f.dataset.form, el = f.elements;
   if (kind === 'pay') savePay(f);
+  else if (kind === 'toped') {
+    const v = X.venta[f.dataset.id]; if (!v) return;
+    const fe = el.fecha.value || addDays(today(), 1);
+    toPedForm = null; openSale = null; formEstado = {};
+    queue('entregar', { id: v.id, estado: 'pedido', fecha: fe });
+    toast(`Pasó a pedido para el ${shortDay(fe)} · Pendientes › Por entregar`);
+  }
   else if (kind === 'deliv') {
     const v = X.venta[f.dataset.id]; if (!v) return;
     const fecha = el.fecha.value || today(), d = { id: v.id, fecha };
     if (el.pago && el.pago.checked && X.saldo[v.id] > 0) d.pago = { id: newId('g'), monto: X.saldo[v.id], fecha, metodo };
-    delivForm = null; LS.set('metodo', metodo);
+    delivForm = null; formEstado = {}; LS.set('metodo', metodo);
     queue('entregar', d);
     toast(`Pedido entregado${d.pago ? ' y cobrado' : ''}`);
   }
@@ -826,21 +853,27 @@ $('#privF').addEventListener('submit', e => {
 }, true);
 const llave = () => (D && D.config.pagoLlave) || '@NEQUIERY61';
 const titular = () => (D && D.config.pagoTitular) || '';
-function qrData() { const q = LS.get('qr', null); return q && D && q.ver === D.config.qrVer && D.config.qrVer ? q.data : ''; }
-async function loadQR() {
-  if (!D || !D.config.qrVer || D.config.qrVer === 'local') return;
-  const q = LS.get('qr', null);
-  if (q && q.ver === D.config.qrVer) return;
-  try { const j = await call('qr'); if (j.ver && j.data) { LS.set('qr', { ver: j.ver, data: j.data }); renderAjustes(); } } catch {}
+const QRK = { breb: { ls: 'qr', ver: 'qrVer', nom: 'Bre-B' }, nequi: { ls: 'qrn', ver: 'qrnVer', nom: 'Nequi' } };
+function qrData(c) { const k = QRK[c || 'breb'], q = LS.get(k.ls, null); return q && D && q.ver === D.config[k.ver] && D.config[k.ver] ? q.data : ''; }
+async function loadQR(c) {
+  if (!c) { loadQR('breb'); loadQR('nequi'); return; }
+  const k = QRK[c];
+  if (!D || !D.config[k.ver] || D.config[k.ver] === 'local') return;
+  const q = LS.get(k.ls, null);
+  if (q && q.ver === D.config[k.ver]) return;
+  try { const j = await call('qr', { cual: c }); if (j.ver && j.data && (j.cual || 'breb') === c) { LS.set(k.ls, { ver: j.ver, data: j.data }); renderAjustes(); } } catch {}
 }
-function openQR(valor, quien) {
-  const img = qrData();
+function openQR(c, valor, quien) {
+  const img = qrData(c);
+  $('#qrTit').textContent = 'Paga con ' + QRK[c].nom;
+  $('#qrNo').textContent = c === 'nequi' ? 'Aún no has subido tu QR de Nequi. Agrégalo en Más › Ajustes › Datos de pago.'
+    : 'Aún no has subido tu QR de Bre-B. Agrégalo en Más › Ajustes › Datos de pago. Mientras tanto, te pueden pagar con la llave:';
   $('#qrAmt').hidden = !valor;
   $('#qrAmtV').textContent = moneyV(valor);
   $('#qrWho').textContent = quien ? 'Cliente: ' + quien : '';
   $('#qrImg').hidden = !img; if (img) $('#qrImg').src = img;
   $('#qrNo').hidden = !!img;
-  $('#qrKeyBox').hidden = !!img;   // la imagen del banco ya trae el nombre y la llave
+  $('#qrKeyBox').hidden = !!img || c === 'nequi' || !llave();   // la imagen del banco ya trae el nombre y la llave
   $('#qrKey').textContent = llave();
   $('#qrName').textContent = titular();
   $('#qrBox').hidden = false;
@@ -875,16 +908,25 @@ async function procesarQR(file) {
   }
   return out;
 }
-$('#qrFile').addEventListener('change', async e => {
+for (const c of ['breb', 'nequi']) $(`#qrUp-${c} input[type=file]`).addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
   try {
     const data = await procesarQR(f);
-    LS.set('qr', { ver: 'local', data });
-    queue('qr', { data });
-    toast('QR guardado. Tócalo en "Mi QR de pago", arriba en Más.');
+    LS.set(QRK[c].ls, { ver: 'local', data });
+    queue('qr', { data, cual: c });
+    toast(`QR de ${QRK[c].nom} guardado. Tócalo arriba en Más.`);
   } catch { toast('No se pudo leer esa imagen'); }
   e.target.value = '';
 });
+function recordarForm(e) {
+  const f = e.target.form;
+  if (!f || !['pay', 'deliv', 'toped'].includes(f.dataset.form)) return;
+  const n = e.target.name;
+  if (n === 'pago') { formEstado.pago = e.target.checked; const ch = f.querySelector('.chips'); if (ch) ch.hidden = !e.target.checked; }
+  else if (n === 'monto' || n === 'fecha') formEstado[n] = e.target.value;
+}
+document.addEventListener('input', recordarForm);
+document.addEventListener('change', recordarForm);
 function toast(m, undo) {
   $('#tMsg').textContent = m;
   undoFn = undo || null;
@@ -1147,7 +1189,7 @@ const VOZ = (() => {
     const cls = clientes(s);
     const metodo = metodoDe(s);
     const quiereEntrega = /\b(entregue|entregado|entregada|entrega|entregar|ya le lleve|le lleve|deje el pedido|ya recogio|recogio)\b/.test(s);
-    const quierePedido = /\b(pedido|pedidos|encargo|encargue|encargaron|encargado|me pidio|pidio|aparta|apartar|aparte|reserva|reservar)\b/.test(s);
+    const quierePedido = /\b(pedido|pedidos|encargo|encargue|encargaron|encargado|me pidio|pidio|pidieron|me pidieron|aparta|apartar|aparte|reserva|reservar|separar|separa)\b/.test(s);
     const quiereVenta = /\b(vendi|venta|vendimos|vendio)\b/.test(s);
     const quierePago = /\b(pago|pagado|pagada|pague|abono|abonaron|consigno|transfirio|me dio|me dieron|cancelo|me pagaron|me consigno)\b/.test(s);
     const debe = /\b(fiado|fio|debe|debiendo|queda debiendo|sin pagar|no pago|despues paga|paga al entregar|pago al entregar|contra entrega)\b/.test(s);

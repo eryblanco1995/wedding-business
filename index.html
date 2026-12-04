@@ -105,8 +105,11 @@ a.link{text-decoration:none;display:inline-flex;align-items:center}
 .editbar small{display:block;font-weight:600}
 .mergenote{display:grid;gap:4px;background:color-mix(in srgb,var(--gold) 22%,transparent);border-radius:12px;padding:10px 12px;font-size:14px}
 .mergenote .link{justify-self:start;padding:2px 0;min-height:32px}
-.qrtile{display:flex;align-items:center;gap:12px;width:100%;text-align:start;border:2px solid var(--line);background:var(--card);border-radius:16px;padding:10px 14px;margin-bottom:14px;color:var(--ink)}
-.qrtile svg{width:34px;height:34px;flex:none;color:var(--plum)}
+.qrup{display:grid;gap:6px;border-top:1px solid var(--line);padding-top:10px}
+.qrup img{max-width:200px;border-radius:12px;border:1px solid var(--line);background:#fff}
+.qrtiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.qrtile{display:flex;align-items:center;gap:10px;width:100%;text-align:start;border:2px solid var(--line);background:var(--card);border-radius:16px;padding:10px 12px;margin:0;color:var(--ink)}
+.qrtile svg{width:30px;height:30px;flex:none;color:var(--plum)}
 .qrtile b{display:block}.qrtile small{color:var(--soft);font-weight:600}
 .vozfab{position:fixed;right:16px;bottom:calc(86px + env(safe-area-inset-bottom));z-index:24;width:62px;height:62px;border-radius:50%;border:0;background:var(--coral);color:#fff;display:none;place-items:center;box-shadow:0 6px 18px rgba(58,31,53,.35)}
 body.dentro .vozfab:not([hidden]){display:grid}
@@ -264,7 +267,7 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
       <div id="pagoBlock" class="stack">
       <div><div class="lab">Pago</div>
         <div class="seg" id="modes"><button data-m="todo">Pagó todo</button><button data-m="abono">Abonó</button><button data-m="debe">Queda debiendo</button></div></div>
-      <label id="abonoRow" hidden><span id="abonoL">¿Cuánto abonó?</span><input id="abono" inputmode="numeric" placeholder="0"></label>
+      <label id="abonoRow" hidden><span id="abonoL">¿Cuánto abonó?</span><input id="abono" inputmode="numeric" data-money placeholder="0"></label>
       <div id="metodoRow"><div class="lab">¿Cómo pagó?</div><div class="chips" id="metodos"></div></div>
       </div>
       <div class="row2"><label><span id="vFechaL">Fecha de la venta</span><input type="date" id="vFecha" autocomplete="off"></label><label>Nota (opcional)<input id="vNota" maxlength="140" placeholder="Ej: domicilio"></label></div>
@@ -312,7 +315,7 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
         <form id="movF" class="stack" autocomplete="off">
           <div class="seg s4" id="movTipo"><button type="button" data-t="compra">Compra negocio</button><button type="button" data-t="personal">Gasto personal</button><button type="button" data-t="boda">Pago de la boda</button><button type="button" data-t="aporte">Aporte</button></div>
           <p class="muted sm" id="movHelp" style="margin:0"></p>
-          <div class="row2"><label>Monto<input id="mMonto" inputmode="numeric" placeholder="0" required></label><label>Fecha<input type="date" id="mFecha" autocomplete="off"></label></div>
+          <div class="row2"><label>Monto<input id="mMonto" inputmode="numeric" data-money placeholder="0" required></label><label>Fecha<input type="date" id="mFecha" autocomplete="off"></label></div>
           <label>Descripción<input id="mDesc" maxlength="140" placeholder="Ej: harina y pollo"></label>
           <div><div class="lab">¿Quién?</div><div class="chips" id="mQuien"></div></div>
           <button class="big" type="submit">Guardar movimiento</button>
@@ -327,7 +330,10 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
 
   <!-- MÁS -->
   <section id="mas">
-    <button class="qrtile" data-act="qr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M21 14v.01M17 21h4v-4M14 18v3"/></svg><span><b>Mi QR de pago</b><small>Bre-B · toca para mostrarlo</small></span></button>
+    <div class="qrtiles">
+      <button class="qrtile" data-act="qr" data-cual="nequi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M21 14v.01M17 21h4v-4M14 18v3"/></svg><span><b>QR Nequi</b><small>Toca para mostrarlo</small></span></button>
+      <button class="qrtile" data-act="qr" data-cual="breb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M21 14v.01M17 21h4v-4M14 18v3"/></svg><span><b>QR Bre-B</b><small>Desde cualquier banco</small></span></button>
+    </div>
     <div class="seg s4" id="masTabs" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px"><button data-t="clientes">Clientes</button><button data-t="productos">Productos</button><button data-t="personas">Personas</button><button data-t="ajustes">Ajustes</button></div>
     <div id="mClientes">
       <div class="row2" style="margin-bottom:10px"><input id="clq" placeholder="Buscar cliente" autocomplete="off"><button class="btn dark" data-act="cliAddOpen">+ Nuevo cliente</button></div>
@@ -346,7 +352,7 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
       <form id="pAdd" class="card stack" style="margin-top:12px">
         <h3 style="margin:0">Agregar producto</h3>
         <label>Nombre<input id="paN" maxlength="60" required placeholder="Ej: Pastel de queso"></label>
-        <div class="row2"><label>Precio de venta<input id="paP" inputmode="numeric" placeholder="0"></label><label>Costo (opcional)<input id="paC" inputmode="numeric" placeholder="0"></label></div>
+        <div class="row2"><label>Precio de venta<input id="paP" inputmode="numeric" data-money placeholder="0"></label><label>Costo (opcional)<input id="paC" inputmode="numeric" data-money placeholder="0"></label></div>
         <button class="btn dark" type="submit">Agregar</button>
       </form>
     </div>
@@ -370,19 +376,29 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
       <div class="empty" id="cfgPriv" hidden>La meta de ahorro está oculta. Toca el ojo de arriba para verla.</div>
       <form id="cfgF" class="card stack">
         <h3 style="margin:0">La boda</h3>
-        <div class="row2"><label>Meta de ahorro<input id="cfM" inputmode="numeric" placeholder="Ej: 20000000"></label><label>Fecha de la boda<input type="date" id="cfF"></label></div>
+        <div class="row2"><label>Meta de ahorro<input id="cfM" inputmode="numeric" data-money placeholder="Ej: 20.000.000"></label><label>Fecha de la boda<input type="date" id="cfF"></label></div>
         <button class="btn dark" type="submit">Guardar</button>
       </form>
       <form id="payDataF" class="card stack" autocomplete="off">
         <h3 style="margin:0">Datos de pago (Bre-B)</h3>
-        <p class="muted sm" style="margin:0">Se muestran al tocar "Mi QR de pago", arriba en Más.</p>
+        <p class="muted sm" style="margin:0">Se muestran al tocar "QR Nequi" o "QR Bre-B", arriba en Más.</p>
         <div class="row2"><label>Llave Bre-B<input id="pdLlave" maxlength="60"></label><label>A nombre de<input id="pdTit" maxlength="60" placeholder="Ej: Ery Blanco"></label></div>
         <button class="btn dark" type="submit">Guardar datos</button>
-        <div class="lab" style="margin:6px 0 0">Código QR</div>
-        <p class="muted sm" style="margin:0" id="qrEmpty">Genera tu QR en la app de tu banco o Nequi (zona Bre-B), toma una captura de pantalla y súbela aquí. La app recorta los bordes blancos sola.</p>
-        <img id="qrPrev" alt="Tu código QR" hidden style="max-width:220px;border-radius:12px;border:1px solid var(--line);background:#fff">
-        <div class="acts" style="margin:0"><label class="btn" style="display:inline-grid;place-items:center;cursor:pointer;color:var(--ink)">Subir imagen del QR<input type="file" id="qrFile" accept="image/*" hidden></label>
-          <button class="btn red sm" type="button" id="qrDelB" data-act="qrDel" hidden>Quitar QR</button></div>
+        <div class="qrup" id="qrUp-nequi">
+          <div class="lab" style="margin:0">QR de Nequi</div>
+          <p class="muted sm qrempty" style="margin:0">En Nequi, genera tu código QR para recibir dinero, toma una captura y súbela aquí.</p>
+          <img alt="Tu código QR de Nequi" hidden>
+          <div class="acts" style="margin:0"><label class="btn" style="display:inline-grid;place-items:center;cursor:pointer;color:var(--ink)">Subir imagen<input type="file" accept="image/*" hidden></label>
+            <button class="btn red sm" type="button" data-act="qrDel" data-cual="nequi" hidden>Quitar</button></div>
+        </div>
+        <div class="qrup" id="qrUp-breb">
+          <div class="lab" style="margin:0">QR de Bre-B</div>
+          <p class="muted sm qrempty" style="margin:0">En la zona Bre-B de tu banco o Nequi, genera el QR de tu llave, toma una captura y súbela aquí.</p>
+          <img alt="Tu código QR de Bre-B" hidden>
+          <div class="acts" style="margin:0"><label class="btn" style="display:inline-grid;place-items:center;cursor:pointer;color:var(--ink)">Subir imagen<input type="file" accept="image/*" hidden></label>
+            <button class="btn red sm" type="button" data-act="qrDel" data-cual="breb" hidden>Quitar</button></div>
+        </div>
+        <p class="muted sm" style="margin:0">La app recorta los bordes blancos de la captura sola.</p>
       </form>
       <form id="msgF" class="card stack">
         <h3 style="margin:0">Mensajes de WhatsApp</h3>
@@ -429,6 +445,7 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
 <div id="qrBox" class="qrbox" hidden>
   <div class="qrin">
     <button class="qrx" data-act="qrClose" aria-label="Cerrar">Cerrar</button>
+    <h3 id="qrTit" style="margin:0;color:#3a1f35">Paga con Bre-B</h3>
     <div id="qrAmt"><div class="qrl">Valor a pagar</div><div class="qrv" id="qrAmtV"></div><div class="qrl" id="qrWho"></div></div>
     <img id="qrImg" alt="Código QR para pagar con Bre-B">
     <div id="qrNo" class="qrno">Aún no has subido tu QR. Agrégalo en Más › Ajustes › Datos de pago. Mientras tanto, te pueden pagar con la llave:</div>
