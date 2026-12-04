@@ -110,6 +110,11 @@ a.link{text-decoration:none;display:inline-flex;align-items:center}
 .vozguia summary{font-weight:800;cursor:pointer;min-height:40px;display:flex;align-items:center}
 .vozguia p{margin:8px 0;font-size:15px}
 .vozno{margin:0;padding-left:18px;display:grid;gap:4px;font-size:15px}
+.periods{gap:6px;flex-wrap:nowrap;overflow-x:auto}
+.periods .chip{padding:8px 11px;font-size:14px;flex:none}
+.rangobox{margin:2px 0 8px}
+.rango{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.rangotxt{font-size:14px;font-weight:700;color:var(--soft)}
 .qrtiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}
 .qrtile{display:flex;align-items:center;gap:10px;width:100%;text-align:start;border:2px solid var(--line);background:var(--card);border-radius:16px;padding:10px 12px;margin:0;color:var(--ink)}
 .qrtile svg{width:30px;height:30px;flex:none;color:var(--plum)}
@@ -146,7 +151,7 @@ body.dentro .vozfab:not([hidden]){display:grid}
 .privcard{background:var(--bg);border-radius:20px;padding:18px;width:min(340px,100%)}
 .privcard h3{margin:0 0 4px}
 .privcard input{font-size:22px;letter-spacing:6px;text-align:center}
-.fechaw{display:flex;justify-content:space-between;align-items:center;gap:10px;background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);font-weight:800;font-size:14px;border-radius:12px;padding:8px 10px}
+.fechaw{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn);font-weight:800;font-size:14px;border-radius:12px;padding:8px 10px}
 .fechaw .btn{flex:none}
 textarea{resize:vertical;line-height:1.45}
 label input,label textarea,label select{font-weight:600;color:var(--ink)}
@@ -275,7 +280,7 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
       </div>
       <div class="row2"><label><span id="vFechaL">Fecha de la venta</span><input type="date" id="vFecha" autocomplete="off"></label><label>Nota (opcional)<input id="vNota" maxlength="140" placeholder="Ej: domicilio"></label></div>
       <div id="mergeNote" class="mergenote" hidden></div>
-      <div id="vFechaW" class="fechaw" hidden><span id="vFechaWt"></span><button class="btn sm" data-act="usarHoy">Usar hoy</button></div>
+      <div id="vFechaW" class="fechaw" hidden><span id="vFechaWt"></span><span class="acts" style="margin:0;flex:none"><button class="btn sm" id="esPedidoB" data-act="esPedido" hidden>Es un pedido</button><button class="btn sm" data-act="usarHoy">Usar hoy</button></span></div>
       <div id="vWarn" class="warn"></div>
       <button class="big" id="vSave" disabled>Registrar venta</button>
     </div>
@@ -284,6 +289,7 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
   <!-- COBRAR -->
   <section id="cobrar">
     <h2>Pendientes</h2>
+    <div class="chips periods" data-k="pp" style="margin-bottom:4px"></div>
     <div class="seg" id="pendTabs" style="grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:12px"><button data-pt="entregar">Por entregar</button><button data-pt="cobrar">Por cobrar</button></div>
     <div id="pPed"><div id="pedSum"></div><div id="pedList"></div></div>
     <div id="pDue"><div id="dueSum"></div><div id="dueList"></div></div>

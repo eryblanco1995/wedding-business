@@ -1,5 +1,5 @@
 // Guarda la app en el celular para que abra rápido y funcione sin internet.
-const V = 'wb-v13';
+const V = 'wb-v15';
 const CORE = ['./', './index.html', './app.js', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

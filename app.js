@@ -49,16 +49,17 @@ Valor pendiente: $[valor].
 ¡Gracias por tu compra!`;
 const EYE_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 12s3.6-7 10-7c2 0 3.7.7 5.1 1.6M22 12s-3.6 7-10 7c-2 0-3.7-.7-5.1-1.6"/><path d="M3 21 21 3"/></svg>';
-const PERIODS = [['hoy', 'Hoy'], ['7d', '7 días'], ['mes', 'Este mes'], ['mesp', 'Mes pasado'], ['todo', 'Todo']];
+const PERIODS = [['hoy', 'Hoy'], ['semana', 'Semana'], ['mes', 'Mes'], ['todo', 'Todo'], ['rango', 'Fechas']];
 
 /* ================= estado ================= */
 let D = LS.get('data', null), Q = LS.get('queue', []), pin = LS.get('pin', ''), me = LS.get('me', null);
 let X = {};
 let cart = {}, seller = LS.get('seller', ''), client = null, modo = 'todo', metodo = LS.get('metodo', 'Efectivo');
-let P = { pv: 'mes', pm: 'mes' }, fSeller = '', fEstado = 'todas', fQ = '', openSale = null, payForm = null, masTab = 'clientes', openCli = null;
+let P = { pv: 'mes', pm: 'mes', pp: 'todo', ...LS.get('periodos', {}) }, R = { pv: {}, pm: {}, pp: {}, ...LS.get('rangos', {}) }, fSeller = '', fEstado = 'todas', fQ = '', openSale = null, payForm = null, masTab = 'clientes', openCli = null;
 let movTipo = 'compra', movQuien = '', toastT = null, undoFn = null, syncing = false, lastOk = 0;
 let autoDay = today(), hiddenAt = 0, unlocked = false; // unlocked: ya se puso el PIN en esta sesión (solo en memoria)
 priv = LS.get('ocultar', true);
+for (const k of ['pv', 'pm', 'pp']) if (!['hoy', 'semana', 'mes', 'todo', 'rango'].includes(P[k])) P[k] = k === 'pp' ? 'todo' : 'mes';
 let separar = false;
 let tipo = 'venta', editing = null, editFrom = 'ventas', pendTab = '', delivForm = null;
 // lo que llevas escrito en un formulario abierto: así una sincronización no lo borra ni lo vuelve a marcar
@@ -192,15 +193,19 @@ const cliName = id => (X.cli[id] && X.cli[id].nombre) || (id ? 'Cliente' : 'Sin 
 const perName = id => (X.per[id] && X.per[id].nombre) || '—';
 const sortedProducts = () => [...D.productos].sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || a.nombre.localeCompare(b.nombre));
 const activePeople = () => D.personas.filter(p => p.activo !== false);
-function range(k) {
+/** Rango [desde, hasta] de un periodo. sec = 'pv' (Ventas), 'pm' (Dinero) o 'pp' (Pendientes), para "Fechas". */
+function range(k, sec) {
   const t = today();
   if (k === 'hoy') return [t, t];
-  if (k === '7d') return [addDays(t, -6), t];
-  if (k === 'mes') return [t.slice(0, 8) + '01', t];
-  if (k === 'mesp') { const f = addDays(t.slice(0, 8) + '01', -1); return [f.slice(0, 8) + '01', f]; }
+  if (k === 'semana') { const lun = addDays(t, -((keyDate(t).getUTCDay() + 6) % 7)); return [lun, addDays(lun, 6)]; }   // lunes a domingo
+  if (k === 'mes') return [t.slice(0, 8) + '01', addDays(addDays(t.slice(0, 8) + '28', 7).slice(0, 8) + '01', -1)];
+  if (k === 'rango') {
+    const r = R[sec] || {}, d = r.d || '0000-00-00', h = r.h || '9999-12-31';
+    return d <= h ? [d, h] : [h, d];
+  }
   return ['0000-00-00', '9999-12-31'];
 }
-const inR = (f, k) => { const [a, b] = range(k); return f >= a && f <= b; };
+const inR = (f, sec) => { const [a, b] = range(P[sec], sec); return f >= a && f <= b; };
 const findDup = (nombre, tel, except) => {
   const n = normal(nombre), t = digits(tel);
   return D.clientes.find(c => c.id !== except && (normal(c.nombre) === n || (t.length >= 7 && digits(c.telefono) === t)));
@@ -220,8 +225,21 @@ function render() {
   if (!syncing) setNet($('#net').className === 'off' ? 'off' : 'ok');
   renderPeriods(); renderVender(); renderCobrar(); renderVentas(); renderDinero(); renderMas();
 }
+/** Debajo de los botones: las fechas "desde / hasta" cuando se elige "Fechas", o el rango que se está viendo. */
+function rangoHtml(sec) {
+  const k = P[sec], r = R[sec] || {};
+  if (k === 'rango') return `<div class="rango" data-sec="${sec}"><label>Desde<input type="date" data-rd="d" value="${r.d || ''}"></label><label>Hasta<input type="date" data-rd="h" value="${r.h || ''}"></label></div>`;
+  if (k === 'todo') return '';
+  const [a, b] = range(k, sec);
+  return `<div class="rangotxt">${a === b ? esc(longDay(a)) : `Del ${esc(shortDay(a))} al ${esc(shortDay(b))}`}${sec === 'pp' ? ' · incluye los atrasados' : ''}</div>`;
+}
 function renderPeriods() {
-  for (const c of $$('.periods')) c.innerHTML = PERIODS.map(([k, l]) => `<button class="chip${P[c.dataset.k] === k ? ' on' : ''}" data-per="${k}">${l}</button>`).join('');
+  for (const c of $$('.periods')) {
+    c.innerHTML = PERIODS.map(([k, l]) => `<button class="chip${P[c.dataset.k] === k ? ' on' : ''}" data-per="${k}">${l}</button>`).join('');
+    let box = c.nextElementSibling;
+    if (!box || !box.classList.contains('rangobox')) { box = document.createElement('div'); box.className = 'rangobox'; c.after(box); }
+    if (!box.contains(document.activeElement)) box.innerHTML = rangoHtml(c.dataset.k);
+  }
 }
 
 /* ---------- Vender ---------- */
@@ -294,9 +312,11 @@ function updateTotal() {
   else if (ev && u && !client && t > X.pagado[ev.id]) w = 'Para dejar saldo pendiente, elige el cliente.';
   else if (!ev && u && modo !== 'todo' && !client) w = 'Para dejar saldo pendiente, elige o crea el cliente.';
   else if (!ev && u && modo === 'abono' && (!ab || ab >= t)) w = ab >= t && t ? 'El valor es igual o mayor al total: usa "Pagó todo".' : 'Escribe cuánto pagó.';
-  const fv = $('#vFecha').value, otro = fv && fv !== today() && !esPedido;
+  const fv = $('#vFecha').value, otro = fv && fv !== today() && !esPedido, futura = otro && fv > today();
   $('#vFechaW').hidden = !otro;
-  if (otro) $('#vFechaWt').textContent = `Ojo: la fecha es ${shortDay(fv)}${fv.slice(0, 4) !== today().slice(0, 4) ? ' de ' + fv.slice(0, 4) : ''}, no hoy.`;
+  $('#esPedidoB').hidden = !futura || !!ev;
+  if (futura) { $('#vFechaWt').textContent = `El ${shortDay(fv)} todavía no llega: una venta es de hoy o de antes. Si lo vas a entregar ese día, es un pedido.`; if (!w) w = ev ? 'Una venta entregada no puede tener fecha futura.' : ' '; }
+  else if (otro) $('#vFechaWt').textContent = `Ojo: la fecha es ${shortDay(fv)}${fv.slice(0, 4) !== today().slice(0, 4) ? ' de ' + fv.slice(0, 4) : ''}, no hoy.`;
   $('#vWarn').textContent = w;
   const ex = pedidoExistente();
   $('#mergeNote').hidden = !ex;
@@ -384,14 +404,19 @@ function startEdit(id, from) {
 }
 
 /* ---------- Cobrar ---------- */
+function topedFormHtml(v) {
+  return `<form class="payf" data-form="toped" data-id="${esc(v.id)}"><div class="sm">¿Era un pedido? Pasa a <b>Pendientes › Por entregar</b>. Los pagos que tenga se conservan como anticipo.</div>
+    <label>Fecha de entrega<input type="date" name="fecha" value="${formEstado.fecha || (v.fecha > today() ? v.fecha : addDays(today(), 1))}"></label>
+    <div class="acts" style="margin:0"><button class="btn dark" type="submit">Pasar a pedido</button><button class="btn" type="button" data-act="toPedClose">Cancelar</button></div></form>`;
+}
 function payFormHtml(max) {
   return `<form class="payf" data-form="pay"><div class="row2"><label>Monto que pagó<input name="monto" inputmode="numeric" data-money value="${formEstado.monto ?? miles(max)}"></label><label>Fecha del pago<input type="date" name="fecha" value="${formEstado.fecha || today()}" max="${today()}"></label></div>
     <div class="chips">${PAYS.map(m => `<button type="button" class="chip${m === metodo ? ' on' : ''}" data-pm="${m}">${m}</button>`).join('')}</div>
     <div class="acts" style="margin:0"><button class="btn dark" type="submit">Guardar pago</button><button class="btn" type="button" data-act="payClose">Cancelar</button></div></form>`;
 }
-function pendingByClient() {
+function pendingByClient(filtro) {
   const g = {};
-  D.ventas.filter(v => isSale(v) && X.saldo[v.id] > 0).forEach(v => (g[v.clienteId] ||= []).push(v));
+  D.ventas.filter(v => isSale(v) && X.saldo[v.id] > 0 && (!filtro || filtro(v))).forEach(v => (g[v.clienteId] ||= []).push(v));
   return Object.entries(g).map(([cid, vs]) => ({ cid, vs: vs.sort((a, b) => a.fecha.localeCompare(b.fecha)), debe: vs.reduce((a, v) => a + X.saldo[v.id], 0) }))
     .sort((a, b) => a.vs[0].fecha.localeCompare(b.vs[0].fecha));
 }
@@ -431,8 +456,15 @@ function whenLabel(f) {
   const d = daysBetween(today(), f);
   return d < 0 ? `Atrasado ${plural(-d, 'día', 'días')}` : d === 0 ? 'Hoy' : d === 1 ? 'Mañana' : longDay(f);
 }
+/** Pedidos del periodo elegido en Pendientes. Hoy, Semana y Mes incluyen los atrasados (siguen por entregar). */
+function enPeriodoPed(v) {
+  const k = P.pp;
+  if (k === 'todo') return true;
+  const [a, b] = range(k, 'pp');
+  return k === 'rango' ? v.fecha >= a && v.fecha <= b : v.fecha <= b;
+}
 function renderPedidos() {
-  const L = X.ped, t = today(), m = addDays(t, 1), w = addDays(t, 6);
+  const L = X.ped.filter(enPeriodoPed), t = today(), m = addDays(t, 1), w = addDays(t, 6);
   const resumen = vs => sumItems(vs).map(([n, q]) => `${q} ${esc(n)}`).join(' · ');
   const semana = L.filter(v => v.fecha <= w);
   $('#pedSum').innerHTML = semana.length ? `<div class="prod"><div class="lab" style="margin:0">Próximos 7 días (incluye atrasados) · ${plural(semana.length, 'pedido', 'pedidos')}</div><b>${resumen(semana)}</b></div>` : '';
@@ -463,19 +495,20 @@ function renderCobrar() {
   const tab = pendTab || (X.ped.length ? 'entregar' : 'cobrar');
   for (const b of $$('#pendTabs [data-pt]')) {
     b.classList.toggle('on', b.dataset.pt === tab);
-    const n = b.dataset.pt === 'entregar' ? X.ped.length : pendingByClient().length;
+    const n = b.dataset.pt === 'entregar' ? X.ped.filter(enPeriodoPed).length : pendingByClient(v => inR(v.fecha, 'pp')).length;
     b.textContent = (b.dataset.pt === 'entregar' ? 'Por entregar' : 'Por cobrar') + (n ? ` (${n})` : '');
   }
   $('#pPed').hidden = tab !== 'entregar'; $('#pDue').hidden = tab !== 'cobrar';
   renderPedidos();
-  const G = pendingByClient(), tot = G.reduce((a, g) => a + g.debe, 0);
+  const G = pendingByClient(v => inR(v.fecha, 'pp')), tot = G.reduce((a, g) => a + g.debe, 0);
   $('#dueSum').innerHTML = G.length ? `<div class="kpis" style="margin-top:0"><div class="kpi main"><span>Les deben en total</span><b>${money(tot)}</b></div><div class="kpi"><span>Clientes con saldo</span><b>${G.length}</b></div></div>` : '';
   $('#dueList').innerHTML = G.length ? G.map(g => {
     const c = X.cli[g.cid], dias = daysBetween(g.vs[0].fecha, today());
-    return `<div class="debtor"><div class="dh"><div><b>${esc(cliName(g.cid))}</b><div class="muted sm">${c && c.telefono ? esc(c.telefono) + ' · ' : ''}${dias ? 'debe desde hace ' + plural(dias, 'día', 'días') : 'desde hoy'}</div></div><div class="amt">${money(g.debe)}</div></div>
+    return `<div class="debtor"><div class="dh"><div><b>${esc(cliName(g.cid))}</b><div class="muted sm">${c && c.telefono ? esc(c.telefono) + ' · ' : ''}${dias > 0 ? 'debe desde hace ' + plural(dias, 'día', 'días') : dias === 0 ? 'desde hoy' : 'venta con fecha ' + shortDay(g.vs[0].fecha) + ' (futura)'}</div></div><div class="amt">${money(g.debe)}</div></div>
       ${g.vs.map(v => `<div class="dv"><div><b>${esc(shortDay(v.fecha))}</b> · ${esc(v.detalle)}<div class="muted sm">Total ${money(v.total)}${X.pagado[v.id] ? ' · abonó ' + money(X.pagado[v.id]) : ''} · vendió ${esc(perName(v.vendedorId))}</div></div>
-        <div style="text-align:end"><b>${money(X.saldo[v.id])}</b><br><button class="link" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Cobrar</button></div></div>
-        ${payForm && payForm.scope === 'v' && payForm.id === v.id ? payFormHtml(X.saldo[v.id]) : ''}`).join('')}
+        <div style="text-align:end"><b>${money(X.saldo[v.id])}</b><br><button class="link" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Cobrar</button></div>
+        <div class="acts" style="grid-column:1/-1;margin:2px 0 0;gap:14px"><button class="link sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="link sm" data-act="toPedOpen" data-id="${esc(v.id)}">Pasar a pedido</button></div></div>
+        ${payForm && payForm.scope === 'v' && payForm.id === v.id ? payFormHtml(X.saldo[v.id]) : ''}${toPedForm === v.id ? topedFormHtml(v) : ''}`).join('')}
       <div class="acts">${g.vs.length > 1 ? `<button class="btn dark sm" data-act="payOpen" data-scope="c" data-id="${esc(g.cid)}">Registrar pago general</button>` : ''}${waLink(c, 'cobro', { valor: g.debe, detalle: g.vs.map(v => v.detalle).join('; '), fecha: shortDay(g.vs[0].fecha) })}</div>
       ${payForm && payForm.scope === 'c' && payForm.id === g.cid ? '<p class="muted sm">El pago se aplica primero a las deudas más antiguas.</p>' + payFormHtml(g.debe) : ''}</div>`;
   }).join('') : '<div class="empty">Nadie les debe nada. ¡Todo cobrado!</div>';
@@ -508,8 +541,8 @@ function renderVentas() {
   sel.value = fSeller;
   for (const b of $$('#fEstado button')) b.classList.toggle('on', b.dataset.e === fEstado);
   const bySel = v => !fSeller || v.vendedorId === fSeller;
-  const S = D.ventas.filter(v => isSale(v) && inR(v.fecha, P.pv) && bySel(v));
-  const pays = D.pagos.filter(p => inR(p.fecha, P.pv) && X.venta[p.ventaId] && bySel(X.venta[p.ventaId]));
+  const S = D.ventas.filter(v => isSale(v) && inR(v.fecha, 'pv') && bySel(v));
+  const pays = D.pagos.filter(p => inR(p.fecha, 'pv') && X.venta[p.ventaId] && bySel(X.venta[p.ventaId]));
   let tot = 0, u = 0, cost = 0, hasCost = false;
   const bp = {}, bs = {}, bc = {}, bm = {};
   for (const v of S) {
@@ -539,8 +572,8 @@ function renderVentas() {
   $('#byCli').innerHTML = meters(Object.fromEntries(Object.entries(bc).sort((a, b) => b[1].a - a[1].a).slice(0, 6)), tot, x => plural(x.k, 'compra', 'compras'));
   $('#byPay').innerHTML = meters(Object.fromEntries(Object.entries(bm).map(([k, a]) => [k, { n: k, a }])), cobr);
   // gráfico
-  const [a, b0] = range(P.pv), b = P.pv === 'todo' ? today() : b0;
-  let n = P.pv === 'todo' ? 30 : daysBetween(a, b) + 1; n = Math.max(7, Math.min(31, n));
+  const [a0, b0] = range(P.pv, 'pv'), b = b0 > today() ? today() : b0, a = a0 < '1900' ? addDays(b, -29) : a0;
+  let n = daysBetween(a, b) + 1; n = Math.max(7, Math.min(31, n));
   const days = [...Array(n)].map((_, i) => addDays(b, i - n + 1)), byDay = {};
   D.ventas.filter(v => isSale(v) && bySel(v)).forEach(v => byDay[v.fecha] = (byDay[v.fecha] || 0) + v.total);
   const dm = Math.max(1, ...days.map(d => byDay[d] || 0)), t = today(), step = n > 14 ? Math.ceil(n / 8) : 1;
@@ -568,9 +601,7 @@ function saleRow(v) {
       ${ps.length ? ps.map(p => `<div class="pl"><span>${esc(shortDay(p.fecha))} · ${esc(p.metodo || '')}${p.pend ? ' · por enviar' : ''}</span><span><b>${money(p.monto)}</b> <button class="link" data-act="delPay" data-id="${esc(p.id)}">Quitar</button></span></div>`).join('') : '<div class="muted sm">Aún no ha pagado nada.</div>'}
       ${payForm && payForm.scope === 'v' && payForm.id === v.id ? payFormHtml(saldo) : ''}
       <div class="acts" style="margin:0">${saldo > 0 ? `<button class="btn dark sm" data-act="payOpen" data-scope="v" data-id="${esc(v.id)}">Registrar pago</button>` : ''}<button class="btn sm" data-act="edit" data-id="${esc(v.id)}">Editar</button><button class="btn red sm" data-act="delSale" data-id="${esc(v.id)}">Borrar venta</button><button class="btn sm" data-act="toPedOpen" data-id="${esc(v.id)}">Pasar a pedido</button></div>
-      ${toPedForm === v.id ? `<form class="payf" data-form="toped" data-id="${esc(v.id)}"><div class="sm">¿Era un pedido? Pasa a <b>Pendientes › Por entregar</b>. Los pagos que tenga se conservan como anticipo.</div>
-        <label>Fecha de entrega<input type="date" name="fecha" value="${formEstado.fecha || (v.fecha > today() ? v.fecha : addDays(today(), 1))}"></label>
-        <div class="acts" style="margin:0"><button class="btn dark" type="submit">Pasar a pedido</button><button class="btn" type="button" data-act="toPedClose">Cancelar</button></div></form>` : ''}</div>` : '');
+      ${toPedForm === v.id ? topedFormHtml(v) : ''}</div>` : '');
 }
 
 /* ---------- Dinero ---------- */
@@ -595,8 +626,8 @@ function renderDinero() {
   $('#mQuien').innerHTML = ppl.map(p => `<button type="button" class="chip${p.id === movQuien ? ' on' : ''}" data-quien="${esc(p.id)}">${esc(p.nombre)}</button>`).join('');
   if (!$('#mFecha').value) $('#mFecha').value = today();
   $('#mFecha').max = today();
-  const M = D.movimientos.filter(m => inR(m.fecha, P.pm)).sort((a, b) => b.fecha.localeCompare(a.fecha));
-  const cob = D.pagos.filter(p => inR(p.fecha, P.pm)).reduce((a, p) => a + p.monto, 0);
+  const M = D.movimientos.filter(m => inR(m.fecha, 'pm')).sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const cob = D.pagos.filter(p => inR(p.fecha, 'pm')).reduce((a, p) => a + p.monto, 0);
   const ent = cob + M.filter(m => m.tipo === 'aporte').reduce((a, m) => a + m.monto, 0), sal = M.filter(m => m.tipo !== 'aporte').reduce((a, m) => a + m.monto, 0);
   $('#mSum').textContent = `En este periodo entraron ${money(ent)} (${money(cob)} cobrado de ventas) y salieron ${money(sal)}.`;
   $('#mList').innerHTML = M.length ? M.map(m => `<div class="dv"><div><span class="tag">${esc(TIPOS[m.tipo] ? TIPOS[m.tipo].t : m.tipo)}</span> <b>${esc(m.descripcion)}</b>
@@ -690,7 +721,11 @@ function renderAjustes() {
 document.addEventListener('click', e => {
   const t = e.target;
   const per = t.closest('[data-per]');
-  if (per) { P[per.parentElement.dataset.k] = per.dataset.per; openSale = null; render(); return; }
+  if (per) {
+    const sec = per.parentElement.dataset.k; P[sec] = per.dataset.per; openSale = null; LS.set('periodos', P);
+    if (P[sec] === 'rango' && !R[sec].d) { R[sec] = { d: today().slice(0, 8) + '01', h: today() }; LS.set('rangos', R); }
+    render(); return;
+  }
   const g = t.closest('[data-goto]'); if (g) { masTab = g.dataset.goto; }
   const sb = t.closest('[data-seller]'); if (sb) { seller = sb.dataset.seller; renderVender(); return; }
   const mb = t.closest('[data-metodo]'); if (mb) { metodo = mb.dataset.metodo; renderVender(); return; }
@@ -733,8 +768,8 @@ document.addEventListener('click', e => {
   else if (act === 'editCancel') { const back = editFrom; resetVender(); render(); location.hash = '#' + back; }
   else if (act === 'delivOpen') { delivForm = id; formEstado = {}; renderCobrar(); }
   else if (act === 'delivClose') { delivForm = null; formEstado = {}; renderCobrar(); }
-  else if (act === 'toPedOpen') { toPedForm = id; formEstado = {}; renderVentas(); }
-  else if (act === 'toPedClose') { toPedForm = null; formEstado = {}; renderVentas(); }
+  else if (act === 'toPedOpen') { toPedForm = id; payForm = null; formEstado = {}; renderVentas(); renderCobrar(); }
+  else if (act === 'toPedClose') { toPedForm = null; formEstado = {}; renderVentas(); renderCobrar(); }
   else if (act === 'saleOpen') { openSale = openSale === id ? null : id; payForm = null; toPedForm = null; renderVentas(); }
   else if (act === 'delPay') { if (twoStep('¿Seguro?')) { queue('borrarPago', { id }); toast('Pago quitado'); } }
   else if (act === 'delSale') { if (twoStep('¿Seguro? Toca otra vez')) { openSale = null; queue('borrarVenta', { id }); toast('Venta borrada'); } }
@@ -757,6 +792,7 @@ document.addEventListener('click', e => {
   else if (act === 'eye') { if (!priv) { priv = true; render(); } else if (unlocked) { priv = false; render(); } else openPriv(); }
   else if (act === 'privNo') closePriv();
   else if (act === 'usarHoy') { $('#vFecha').value = today(); updateTotal(); }
+  else if (act === 'esPedido') { tipo = 'pedido'; modo = 'debe'; separar = false; renderVender(); }
   else if (act === 'msgReset') { $('#' + a.dataset.k).value = a.dataset.k === 'msC' ? MSG_COBRO : MSG_PEDIDO; previewMsgs(); }
   else if (act === 'logout') { if (twoStep(Q.length ? 'Hay cambios sin enviar. ¿Salir igual?' : '¿Seguro?')) logout(); }
 });
@@ -775,6 +811,7 @@ document.addEventListener('input', e => {
     updateTotal();
   }
   else if (t.id === 'msC' || t.id === 'msP') previewMsgs();
+  else if (t.dataset && t.dataset.rd) { const sec = t.closest('.rango').dataset.sec; R[sec][t.dataset.rd] = t.value; LS.set('rangos', R); if (sec === 'pv') renderVentas(); else if (sec === 'pm') renderDinero(); else renderCobrar(); }
   else if (t.id === 'fQ') { fQ = t.value; renderVentas(); }
   else if (t.id === 'clq') renderClientes();
   else if (t.id === 'caN' || t.id === 'caT') { const d = findDup($('#caN').value, $('#caT').value); $('#caW').textContent = d ? `Ya existe ${d.nombre}${d.telefono ? ' (' + d.telefono + ')' : ''}.` : ''; }
