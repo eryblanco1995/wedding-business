@@ -107,6 +107,9 @@ a.link{text-decoration:none;display:inline-flex;align-items:center}
 .mergenote .link{justify-self:start;padding:2px 0;min-height:32px}
 .qrup{display:grid;gap:6px;border-top:1px solid var(--line);padding-top:10px}
 .qrup img{max-width:200px;border-radius:12px;border:1px solid var(--line);background:#fff}
+.vozguia summary{font-weight:800;cursor:pointer;min-height:40px;display:flex;align-items:center}
+.vozguia p{margin:8px 0;font-size:15px}
+.vozno{margin:0;padding-left:18px;display:grid;gap:4px;font-size:15px}
 .qrtiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px}
 .qrtile{display:flex;align-items:center;gap:10px;width:100%;text-align:start;border:2px solid var(--line);background:var(--card);border-radius:16px;padding:10px 12px;margin:0;color:var(--ink)}
 .qrtile svg{width:30px;height:30px;flex:none;color:var(--plum)}
@@ -135,7 +138,7 @@ body.dentro .vozfab:not([hidden]){display:grid}
 .qrv{font:800 clamp(38px,11vw,54px)/1.05 "Baloo 2",sans-serif;color:#3a1f35;white-space:nowrap}
 #qrImg{width:min(100%,420px);height:auto;image-rendering:auto}
 .qrno{background:#fff5e0;border-radius:12px;padding:10px 12px;font-weight:700;color:#7a4a00}
-.qrkey{display:grid;gap:2px}.qrkey b{font-size:26px;letter-spacing:.5px}
+.qrkey{display:grid;gap:2px}.qrkey b{font-size:26px;letter-spacing:.5px}.qrkey .qrname{font-size:20px;letter-spacing:0}
 .qrhelp{margin:0;color:#4a3a46;font-size:15px}
 .eye{flex:none;width:44px;height:44px;border-radius:12px;border:0;background:rgba(255,255,255,.1);color:var(--gold);display:grid;place-items:center;padding:0}
 .eye svg{width:24px;height:24px}
@@ -370,7 +373,6 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
       <div class="card stack">
         <h3 style="margin:0">Privacidad</h3>
         <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="prefOcultar" style="width:22px;height:22px;flex:none"> Ocultar los valores cada vez que se abre la app en este celular</label>
-        <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="prefVoz" style="width:22px;height:22px;flex:none"> El asistente de voz responde en voz alta</label>
         <p class="muted sm" style="margin:0">Con el ojo cerrado se ocultan el ahorro, los totales, las deudas y los costos. La venta que estás registrando siempre se ve, para poder cobrarla. Después de poner el PIN, el ojo muestra y oculta sin volver a pedirlo mientras la app siga abierta. Si cierras la app, o la dejas más de 15 minutos, la pide de nuevo. Si sales más de un minuto, los valores se ocultan (pero se muestran sin PIN).</p>
       </div>
       <div class="empty" id="cfgPriv" hidden>La meta de ahorro está oculta. Toca el ojo de arriba para verla.</div>
@@ -379,10 +381,27 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
         <div class="row2"><label>Meta de ahorro<input id="cfM" inputmode="numeric" data-money placeholder="Ej: 20.000.000"></label><label>Fecha de la boda<input type="date" id="cfF"></label></div>
         <button class="btn dark" type="submit">Guardar</button>
       </form>
+      <div class="card stack" id="vozCfg">
+        <h3 style="margin:0">Asistente de voz</h3>
+        <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="prefVoz" style="width:22px;height:22px;flex:none"> Responde en voz alta</label>
+        <details class="vozguia"><summary>Qué le puedes decir</summary>
+          <p>Toca el micrófono, di la frase de corrido y espera a que te repita lo que entendió. Responde <b>"sí"</b> para guardar o <b>"no"</b> para cancelar.</p>
+          <p><b>Pagos</b> (quién + pagó + cuánto + cómo):<br>"Laura pagó 15 mil por Nequi" · "Juan me pagó todo en efectivo" · "Ana abonó 10 lucas"</p>
+          <p><b>Entregas</b> (entregué + el pedido de + quién):<br>"Entregué el pedido de Laura" · "Ya le entregué a Juan y me pagó por Nequi"</p>
+          <p><b>Pedidos</b> (pedido / me pidió / me encargaron + quién + cantidades + para cuándo):<br>"Pedido de Laura, 3 de pollo y 2 mixtos para el sábado" · "Juan me pidió 4 de cerdo para mañana y me dio 5 mil"</p>
+          <p><b>Ventas</b> (vendí + cantidades + cómo pagó o "fiado"):<br>"Vendí 2 de cerdo en efectivo" · "Venta a Juan de 3 de pollo, fiado"</p>
+          <p><b>Preguntas:</b><br>"¿Qué tengo para entregar hoy?" · "¿Qué tengo para el sábado?" · "¿Cuánto me debe Laura?" · "¿Quién me debe?" · "¿Cuánto vendí hoy / esta semana / este mes?"</p>
+          <p class="muted">Consejos: di el nombre como está guardado en Clientes; para cantidades usa "3 de pollo" o "tres de pollo"; las fechas pueden ser hoy, mañana, pasado mañana, un día de la semana, "el 15" o "15 de diciembre". El asistente no edita ni borra: eso se hace en la pantalla.</p>
+        </details>
+        <div class="lab" style="margin:4px 0 0">Frases que no entendió (en este celular)</div>
+        <ul class="vozno" id="vozNoList"></ul>
+        <div class="acts" id="vozNoAct" style="margin:0"><button class="btn sm" data-act="vozNoCopy">Copiar para mandárselas a Claude</button><button class="btn red sm" data-act="vozNoDel">Borrar lista</button></div>
+      </div>
       <form id="payDataF" class="card stack" autocomplete="off">
-        <h3 style="margin:0">Datos de pago (Bre-B)</h3>
-        <p class="muted sm" style="margin:0">Se muestran al tocar "QR Nequi" o "QR Bre-B", arriba en Más.</p>
-        <div class="row2"><label>Llave Bre-B<input id="pdLlave" maxlength="60"></label><label>A nombre de<input id="pdTit" maxlength="60" placeholder="Ej: Ery Blanco"></label></div>
+        <h3 style="margin:0">Datos de pago</h3>
+        <p class="muted sm" style="margin:0">Se muestran debajo de cada QR al tocar "QR Nequi" o "QR Bre-B", arriba en Más.</p>
+        <label>A nombre de<input id="pdTit" maxlength="60" placeholder="Ej: Ery Blanco"></label>
+        <div class="row2"><label>Número de Nequi<input id="pdNequi" inputmode="tel" maxlength="20" placeholder="Ej: 300 123 4567"></label><label>Llave Bre-B<input id="pdLlave" maxlength="60"></label></div>
         <button class="btn dark" type="submit">Guardar datos</button>
         <div class="qrup" id="qrUp-nequi">
           <div class="lab" style="margin:0">QR de Nequi</div>
@@ -398,7 +417,7 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
           <div class="acts" style="margin:0"><label class="btn" style="display:inline-grid;place-items:center;cursor:pointer;color:var(--ink)">Subir imagen<input type="file" accept="image/*" hidden></label>
             <button class="btn red sm" type="button" data-act="qrDel" data-cual="breb" hidden>Quitar</button></div>
         </div>
-        <p class="muted sm" style="margin:0">La app recorta los bordes blancos de la captura sola.</p>
+        <p class="muted sm" style="margin:0">La app recorta la captura y deja solo el código QR. Si ya habías subido uno, súbelo de nuevo para que quede igual al otro.</p>
       </form>
       <form id="msgF" class="card stack">
         <h3 style="margin:0">Mensajes de WhatsApp</h3>
@@ -449,9 +468,9 @@ label input,label textarea,label select{font-weight:600;color:var(--ink)}
     <div id="qrAmt"><div class="qrl">Valor a pagar</div><div class="qrv" id="qrAmtV"></div><div class="qrl" id="qrWho"></div></div>
     <img id="qrImg" alt="Código QR para pagar con Bre-B">
     <div id="qrNo" class="qrno">Aún no has subido tu QR. Agrégalo en Más › Ajustes › Datos de pago. Mientras tanto, te pueden pagar con la llave:</div>
-    <div class="qrkey" id="qrKeyBox"><span class="qrl">Llave Bre-B</span><b id="qrKey"></b><span id="qrName" class="qrl"></span></div>
-    <p class="qrhelp">Abre la app de tu banco › <b>Bre-B</b> › escanea el código QR o paga con la llave. Llega al instante desde cualquier banco.</p>
-    <button class="btn" data-act="copyKey">Copiar llave</button>
+    <div class="qrkey" id="qrKeyBox"><b id="qrName" class="qrname"></b><span class="qrl" id="qrKeyL">Llave Bre-B</span><b id="qrKey"></b></div>
+    <p class="qrhelp" id="qrHelp">Abre la app de tu banco › <b>Bre-B</b> › escanea el código QR o paga con la llave. Llega al instante desde cualquier banco.</p>
+    <button class="btn" id="qrCopy" data-act="copyKey">Copiar llave</button>
   </div>
 </div>
 <div id="privBox" class="privbox" hidden>

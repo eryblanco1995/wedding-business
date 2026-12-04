@@ -663,7 +663,7 @@ function previewMsgs() {
 function renderAjustes() {
   $('#cfgF').hidden = priv; $('#cfgPriv').hidden = !priv;
   const pf = $('#payDataF');
-  if (!pf.contains(document.activeElement)) { $('#pdLlave').value = llave(); $('#pdTit').value = titular(); }
+  if (!pf.contains(document.activeElement)) { $('#pdLlave').value = llave(); $('#pdTit').value = titular(); $('#pdNequi').value = nequiNum(); }
   for (const c of ['breb', 'nequi']) {
     const qd = qrData(c), box = $(`#qrUp-${c}`);
     box.querySelector('img').hidden = !qd; if (qd) box.querySelector('img').src = qd;
@@ -672,6 +672,9 @@ function renderAjustes() {
   }
   $('#prefOcultar').checked = LS.get('ocultar', true);
   $('#prefVoz').checked = LS.get('vozHabla', true);
+  const noE = LS.get('vozNo', []);
+  $('#vozNoList').innerHTML = noE.length ? noE.map(x => `<li>“${esc(x.t)}” <small class="muted">${esc(new Date(x.f).toLocaleString('es-CO', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }))}</small></li>`).join('') : '<li class="muted">Ninguna por ahora.</li>';
+  $('#vozNoAct').hidden = !noE.length;
   const f = $('#cfgF');
   if (!f.contains(document.activeElement)) { $('#cfM').value = miles(D.config.meta); $('#cfF').value = D.config.fechaBoda || ''; }
   const mf = $('#msgF');
@@ -743,11 +746,13 @@ document.addEventListener('click', e => {
   else if (act === 'pTog') { const p = D.productos.find(x => x.id === id); if (p) queue('producto', { ...p, activo: p.activo === false }); }
   else if (act === 'pDel') { if (twoStep('¿Seguro? Las ventas pasadas se conservan')) queue('borrarProducto', { id }); }
   else if (act === 'syncNow') sync();
+  else if (act === 'vozNoCopy') { const L = LS.get('vozNo', []); try { navigator.clipboard.writeText('Frases que el asistente de voz no entendió:\n' + L.map(x => '- ' + x.t).join('\n')); toast('Copiadas. Pégalas en el chat con Claude.'); } catch { toast('No se pudo copiar'); } }
+  else if (act === 'vozNoDel') { if (twoStep('¿Borrar la lista?')) { LS.set('vozNo', []); renderAjustes(); } }
   else if (act === 'mergeOff') { separar = true; updateTotal(); }
   else if (act === 'mergeOn') { separar = false; updateTotal(); }
   else if (act === 'qr') openQR(a.dataset.cual || 'breb', a.dataset.v ? +a.dataset.v : 0, a.dataset.who || '');
   else if (act === 'qrClose') $('#qrBox').hidden = true;
-  else if (act === 'copyKey') { try { navigator.clipboard.writeText(llave()); toast('Llave copiada'); } catch { toast('No se pudo copiar'); } }
+  else if (act === 'copyKey') { try { navigator.clipboard.writeText(a.dataset.v || llave()); toast('Copiado'); } catch { toast('No se pudo copiar'); } }
   else if (act === 'qrDel') { const c = a.dataset.cual; if (twoStep('¿Quitar este QR?')) { queue('qrBorrar', { cual: c }); LS.del(QRK[c].ls); toast('QR quitado'); } }
   else if (act === 'eye') { if (!priv) { priv = true; render(); } else if (unlocked) { priv = false; render(); } else openPriv(); }
   else if (act === 'privNo') closePriv();
@@ -834,7 +839,7 @@ document.addEventListener('submit', e => {
     $('#mMonto').value = ''; $('#mDesc').value = ''; $('#mFecha').value = today();
     toast(`${TIPOS[movTipo].t} guardado · ${moneyV(monto)}`);
   } else if (f.id === 'payDataF') {
-    queue('config', { pagoLlave: $('#pdLlave').value.trim(), pagoTitular: $('#pdTit').value.trim() }); toast('Datos de pago guardados');
+    queue('config', { pagoLlave: $('#pdLlave').value.trim(), pagoTitular: $('#pdTit').value.trim(), pagoNequi: $('#pdNequi').value.trim() }); toast('Datos de pago guardados');
   } else if (f.id === 'msgF') {
     queue('config', { msgCobro: $('#msC').value.trim(), msgPedido: $('#msP').value.trim() }); toast('Mensajes guardados');
   } else if (f.id === 'cfgF') {
@@ -851,8 +856,11 @@ $('#privF').addEventListener('submit', e => {
   if ($('#privPin').value.trim() === String(pin)) { priv = false; unlocked = true; closePriv(); render(); toast('Listo. Mientras la app siga abierta, el ojo muestra y oculta sin pedir PIN.'); }
   else { $('#privW').textContent = 'PIN incorrecto'; $('#privPin').value = ''; }
 }, true);
-const llave = () => (D && D.config.pagoLlave) || '@NEQUIERY61';
-const titular = () => (D && D.config.pagoTitular) || '';
+const pagoDe = k => String((D && (D.config[k] ?? (D.config.pago || {})[k])) || '');
+const llave = () => pagoDe('pagoLlave') || '@NEQUIERY61';
+const titular = () => pagoDe('pagoTitular');
+const nequiNum = () => pagoDe('pagoNequi');
+const verNum = n => { const d = String(n).replace(/\D/g, ''); return d.length === 10 ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : String(n); };
 const QRK = { breb: { ls: 'qr', ver: 'qrVer', nom: 'Bre-B' }, nequi: { ls: 'qrn', ver: 'qrnVer', nom: 'Nequi' } };
 function qrData(c) { const k = QRK[c || 'breb'], q = LS.get(k.ls, null); return q && D && q.ver === D.config[k.ver] && D.config[k.ver] ? q.data : ''; }
 async function loadQR(c) {
@@ -866,17 +874,29 @@ async function loadQR(c) {
 function openQR(c, valor, quien) {
   const img = qrData(c);
   $('#qrTit').textContent = 'Paga con ' + QRK[c].nom;
-  $('#qrNo').textContent = c === 'nequi' ? 'Aún no has subido tu QR de Nequi. Agrégalo en Más › Ajustes › Datos de pago.'
+  $('#qrNo').textContent = c === 'nequi' ? 'Aún no has subido tu QR de Nequi. Agrégalo en Más › Ajustes › Datos de pago. Mientras tanto, te pueden pagar a este número:'
     : 'Aún no has subido tu QR de Bre-B. Agrégalo en Más › Ajustes › Datos de pago. Mientras tanto, te pueden pagar con la llave:';
   $('#qrAmt').hidden = !valor;
   $('#qrAmtV').textContent = moneyV(valor);
   $('#qrWho').textContent = quien ? 'Cliente: ' + quien : '';
   $('#qrImg').hidden = !img; if (img) $('#qrImg').src = img;
   $('#qrNo').hidden = !!img;
-  $('#qrKeyBox').hidden = !!img || c === 'nequi' || !llave();   // la imagen del banco ya trae el nombre y la llave
-  $('#qrKey').textContent = llave();
+  // debajo del QR, siempre los mismos datos: a nombre de quién y el número o la llave
+  const dato = c === 'nequi' ? nequiNum() : llave();
+  $('#qrKeyL').textContent = c === 'nequi' ? 'Número de Nequi' : 'Llave Bre-B';
+  $('#qrKey').textContent = c === 'nequi' ? verNum(dato) : dato;
   $('#qrName').textContent = titular();
+  $('#qrKeyBox').hidden = !dato && !titular();
+  $('#qrCopy').hidden = !dato; $('#qrCopy').dataset.v = dato.replace(c === 'nequi' ? /\D/g : /^$/, '');
+  $('#qrCopy').textContent = c === 'nequi' ? 'Copiar número' : 'Copiar llave';
+  $('#qrHelp').innerHTML = c === 'nequi' ? 'Abre la app <b>Nequi</b> › escanea el código QR o envía la plata al número.'
+    : 'Abre la app de tu banco › <b>Bre-B</b> › escanea el código QR o paga con la llave. Llega al instante desde cualquier banco.';
   $('#qrBox').hidden = false;
+}
+async function buscarQR(canvas) {
+  if (!('BarcodeDetector' in window)) return null;
+  try { const det = new BarcodeDetector({ formats: ['qr_code'] }); const r = await det.detect(canvas); return r && r[0] ? r[0].boundingBox : null; }
+  catch { return null; }
 }
 async function procesarQR(file) {
   const url = URL.createObjectURL(file), img = new Image();
@@ -895,6 +915,18 @@ async function procesarQR(file) {
   if (b < 0) { t = 0; l = 0; b = H - 1; r = W - 1; }
   const pad = Math.round(Math.max(W, H) * 0.015);
   t = Math.max(0, t - pad); l = Math.max(0, l - pad); b = Math.min(H - 1, b + pad); r = Math.min(W - 1, r + pad);
+  // si el celular sabe encontrar el código QR, recorta exactamente al código (igual para Nequi y Bre-B)
+  const bb = await buscarQR(c);
+  if (bb && bb.width > 40) {
+    const m = bb.width * 0.03;
+    const sx = Math.max(0, bb.x - m), sy = Math.max(0, bb.y - m), sw = Math.min(W - sx, bb.width + 2 * m), sh = Math.min(H - sy, bb.height + 2 * m);
+    const lado = Math.min(800, Math.round(Math.max(sw, sh))), borde = Math.round(lado * 0.08);
+    const o = document.createElement('canvas'); o.width = o.height = lado + 2 * borde;
+    const ox = o.getContext('2d'); ox.fillStyle = '#fff'; ox.fillRect(0, 0, o.width, o.height);
+    ox.imageSmoothingQuality = 'high'; ox.drawImage(c, sx, sy, sw, sh, borde, borde, lado, lado * sh / sw);
+    const png = o.toDataURL('image/png'), jpg = o.toDataURL('image/jpeg', 0.92);
+    return png.length <= jpg.length ? png : jpg;
+  }
   const w = r - l + 1, h = b - t + 1;
   let out = '';
   for (const [max, q] of [[1000, 0.92], [800, 0.88], [650, 0.85]]) {
@@ -1397,6 +1429,9 @@ function escuchar(modo) {
     // usa la alternativa que mejor se entienda
     let plan = null;
     for (const a of [final, ...alts]) { const p = VOZ.interpretar(a); if (!plan || (plan.tipo === 'nada' && p.tipo !== 'nada')) plan = p; if (p.tipo !== 'nada') break; }
+    if (plan.tipo === 'nada' && !/^(cancela|cancelar|nada|olvidalo|no)$/.test(normal(final).trim())) {
+      const L = LS.get('vozNo', []); L.unshift({ t: final, f: new Date().toISOString() }); LS.set('vozNo', L.slice(0, 20));
+    }
     mostrarPlan(plan);
   };
   vozRec = r;
